@@ -216,6 +216,15 @@ describe("overlayStick", () => {
       best_day: null,
       days: Array.from({ length: 31 }, (_, i) => ({ day: i + 1, produced_wh: null, not_installed: false })),
     };
+    st.year = {
+      year: 2026,
+      since_install_wh: 900_000,
+      months: Array.from({ length: 12 }, (_, i) => ({
+        month: i + 1,
+        produced_wh: i === 9 ? 191_700 : 0,
+        not_installed: false,
+      })),
+    };
     expect(await overlayStick(e, st, nowSec)).toBe(true);
     expect(st.status).toBe("ok");
     expect(st.has_meter).toBe(false);
@@ -232,6 +241,7 @@ describe("overlayStick", () => {
     expect(st.month.days[6]!.produced_wh).toBe(st.yesterday.produced_wh); // Oct 7
     expect(st.month.total_wh).toBe(st.today.produced_wh + st.yesterday.produced_wh);
     expect(st.month.best_day!.day).toBe(8);
+    expect(st.year.months[9]!.produced_wh).toBe(st.month.total_wh);
   });
 
   it("wins over a newer WAAREE poll with output while fresh", async () => {

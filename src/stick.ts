@@ -280,6 +280,14 @@ export async function overlayStick(env: Env, state: State, nowSec: number): Prom
     const d0 = state.month.days.find((d) => d.day === td);
     if (d0) d0.produced_wh = null;
     fillMonthDays(state.month, totals);
+
+    // Keep the yearly chart aligned with the corrected current-month
+    // calendar. WAAREE's yearly report can lag far behind the stick-backed
+    // month total even when both are part of the same poll result.
+    if (state.year.year === ty) {
+      const ym = state.year.months.find((entry) => entry.month === tm);
+      if (ym && !ym.not_installed) ym.produced_wh = state.month.total_wh;
+    }
   }
   return true;
 }
