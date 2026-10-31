@@ -128,9 +128,11 @@ export function dayProducedWh(recs: StickRecord[]): number {
   const first = recs[0]!.life_wh;
   const last = recs[recs.length - 1]!.life_wh;
   const counter = first > 0 && last >= first ? last - first : 0;
-  // They agree within a few percent on a good day; if the counter is far
-  // under the integral (a reset, or lost first samples) use the integral.
-  return counter > 0 && counter >= integ * 0.5 ? counter : integ;
+  // They agree within a few percent on a good day. Reject counters that are
+  // far below the integral (reset / lost first samples) or far above it
+  // (stale/backlog record mapped into this day after a clock change).
+  const counterMax = Math.max(integ * 2, integ + 2000);
+  return counter > 0 && counter >= integ * 0.5 && counter <= counterMax ? counter : integ;
 }
 
 function peakOf(points: CurvePoint[]): { peak_w: number; peak_at: string } {

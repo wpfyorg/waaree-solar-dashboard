@@ -98,6 +98,16 @@ describe("dayProducedWh", () => {
     const d = [rec(0, 1000), rec(300, 1000), rec(5 * 3600, 1000)].map((r) => ({ ...r, life_wh: 0 }));
     expect(dayProducedWh(d)).toBeCloseTo(1000 * (300 / 3600), 3);
   });
+  it("rejects an implausible lifetime jump on a late backlog record", () => {
+    const d = morning();
+    let integ = 0;
+    for (let i = 1; i < d.length; i++) {
+      integ += ((d[i]!.ac_w + d[i - 1]!.ac_w) / 2) * ((d[i]!.t - d[i - 1]!.t) / 3600);
+    }
+    const last = d[d.length - 1]!;
+    d.push({ ...last, t: last.t + 5060, ac_w: 0, life_wh: last.life_wh + 166_800, state: 3 });
+    expect(dayProducedWh(d)).toBeCloseTo(integ, 3);
+  });
 });
 
 describe("POST /api/ingest", () => {
