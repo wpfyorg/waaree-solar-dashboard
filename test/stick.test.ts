@@ -9,6 +9,7 @@ import {
   localDate,
   localHHMM,
   mergeRecords,
+  missingMorningWh,
   overlayStick,
   parseLink,
   parseRecord,
@@ -107,6 +108,21 @@ describe("dayProducedWh", () => {
     const last = d[d.length - 1]!;
     d.push({ ...last, t: last.t + 5060, ac_w: 0, life_wh: last.life_wh + 166_800, state: 3 });
     expect(dayProducedWh(d)).toBeCloseTo(integ, 3);
+  });
+});
+
+describe("morning counter recovery", () => {
+  const e = env(new FakeKV(), { INVERTER_KW: "3.3" });
+  const previous = [rec(-5 * 3600, 0, 934_900)]; // yesterday, 19:00
+  const today = [rec(11 * 3600 + 32 * 60, 3048, 944_000), rec(11 * 3600 + 37 * 60, 1130, 944_100)];
+  it("recovers the counter difference before the first sample", () => {
+    expect(missingMorningWh(e, today, previous, 330)).toBe(9100);
+  });
+  it("rejects missing, daytime, or physically impossible baselines", () => {
+    expect(missingMorningWh(e, today, [], 330)).toBe(0);
+    expect(missingMorningWh(e, today, [rec(-12 * 3600, 0, 934_900)], 330)).toBe(0);
+    expect(missingMorningWh(e, today, [rec(-5 * 3600, 0, 900_000)], 330)).toBe(0);
+    expect(missingMorningWh(e, [today[0]!, { ...today[1]!, life_wh: 1_000_000 }], previous, 330)).toBe(0);
   });
 });
 

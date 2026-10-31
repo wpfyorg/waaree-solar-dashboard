@@ -110,6 +110,7 @@ export interface CurvePoint {
 export interface Today {
   series: CurvePoint[];
   produced_wh: number;
+  estimated_morning_wh?: number;
   earned: number | null;
   peak_w: number;
   peak_at: string;

@@ -14,6 +14,7 @@
 
 import type { Env } from "./env";
 import * as mapping from "./mapping";
+import * as sun from "./sun";
 import { makeCurvePoint, type CurvePoint, type Month, type MonthDay, type State, type WaareeLink } from "./model";
 
 export interface StickRecord {
@@ -135,6 +136,30 @@ export function dayProducedWh(recs: StickRecord[]): number {
   return counter > 0 && counter >= integ * 0.5 && counter <= counterMax ? counter : integ;
 }
 
+/** Counter energy before the first sample, when the prior day ended at zero
+ * after sunset. Its timing is unknown: callers must label it as estimated. */
+export function missingMorningWh(env: Env, today: StickRecord[], previous: StickRecord[], tz: number): number {
+  const first = today[0], last = previous[previous.length - 1];
+  const capacity = Number(env.INVERTER_KW) * 1000;
+  if (!first || !last || !Number.isFinite(capacity) || capacity <= 0 || last.ac_w !== 0 || last.life_wh <= 0) return 0;
+  if (localDate(first.t - 86400, tz) !== localDate(last.t, tz)) return 0;
+  const [yy, mm, dd] = mapping.civilFromDays(Math.floor((last.t + tz * 60) / 86400));
+  const lat = Number(env.LAT) || sun.DEFAULT_LAT, lon = Number(env.LON) || sun.DEFAULT_LON;
+  const prevSun = sun.sunTimes(lat, lon, yy, mm, dd);
+  const [y, m, d] = mapping.civilFromDays(Math.floor((first.t + tz * 60) / 86400));
+  const sunrise = sun.sunTimes(lat, lon, y, m, d).sunrise;
+  const minutes = (v: string) => Number(v.slice(0, 2)) * 60 + Number(v.slice(3, 5));
+  const elapsed = minutes(localHHMM(first.t, tz)) - minutes(sunrise);
+  const missing = first.life_wh - last.life_wh;
+  if (localHHMM(last.t, tz) < prevSun.sunset || elapsed < 180 || missing <= 0 || missing > capacity * elapsed / 60) return 0;
+  // Reject counter resets and jumps inconsistent with inverter capacity.
+  for (let i = 1; i < today.length; i++) {
+    const a = today[i - 1]!, b = today[i]!;
+    if (b.t <= a.t || b.life_wh < a.life_wh || b.life_wh - a.life_wh > capacity * (b.t - a.t) / 3600 + 200) return 0;
+  }
+  return missing;
+}
+
 function peakOf(points: CurvePoint[]): { peak_w: number; peak_at: string } {
   let peak_w = 0;
   let peak_at = "";
@@ -204,8 +229,10 @@ export async function monthTotals(env: Env, y: number, m: number): Promise<Map<n
   const days = Array.from({ length: n }, (_, i) => i + 1);
   const lists = await Promise.all(days.map((d) => loadDay(env, `${String(y).padStart(4, "0")}-${pad(m)}-${pad(d)}`)));
   const out = new Map<number, number>();
+  const prevDate = localDate(mapping.daysFromCivil(y, m, 1) * 86400 - tzMin(env) * 60 - 1, tzMin(env));
+  const prevMonthLast = await loadDay(env, prevDate);
   lists.forEach((l, i) => {
-    if (l.length) out.set(days[i]!, dayProducedWh(l));
+    if (l.length) out.set(days[i]!, dayProducedWh(l) + missingMorningWh(env, l, i ? lists[i - 1]! : prevMonthLast, tzMin(env)));
   });
   return out;
 }
@@ -250,11 +277,14 @@ export async function overlayStick(env: Env, state: State, nowSec: number): Prom
 
   const tPoints = dayCurve(today, tz);
   const yPoints = dayCurve(yesterday, tz);
-  const producedToday = dayProducedWh(today);
-  const producedYesterday = dayProducedWh(yesterday);
+  const beforeYesterday = await loadDay(env, localDate(nowSec - 2 * 86400, tz));
+  const estimatedMorning = missingMorningWh(env, today, yesterday, tz);
+  const producedToday = dayProducedWh(today) + estimatedMorning;
+  const producedYesterday = dayProducedWh(yesterday) + missingMorningWh(env, yesterday, beforeYesterday, tz);
   state.today = {
     series: tPoints,
     produced_wh: producedToday,
+    ...(estimatedMorning ? { estimated_morning_wh: estimatedMorning } : {}),
     earned: price !== null ? (producedToday / 1000) * price : null,
     ...peakOf(tPoints),
     vs_yesterday_wh: null,
@@ -279,6 +309,10 @@ export async function overlayStick(env: Env, state: State, nowSec: number): Prom
     // Today's cloud figure is stale or missing; overwrite it, not just fill.
     const d0 = state.month.days.find((d) => d.day === td);
     if (d0) d0.produced_wh = null;
+    if (yesterdayD.slice(0, 7) === todayD.slice(0, 7) && missingMorningWh(env, yesterday, beforeYesterday, tz)) {
+      const d1 = state.month.days.find((d) => d.day === td - 1);
+      if (d1) d1.produced_wh = null;
+    }
     fillMonthDays(state.month, totals);
 
     // Keep the yearly chart aligned with the corrected current-month

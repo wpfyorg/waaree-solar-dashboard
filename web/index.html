@@ -534,6 +534,8 @@ button:active:not(:disabled) { transform: scale(0.97); }
                 <text id="ghost-label" class="ghost-label" x="0" y="0" text-anchor="middle">yesterday</text>
                 <path id="fc-path" fill="none" stroke="var(--leaf)" stroke-width="2" stroke-linecap="round" stroke-dasharray="6 6" stroke-opacity="0.7"></path>
                 <text id="fc-label" class="fc-label" x="0" y="0" text-anchor="middle">forecast</text>
+                <path id="estimate-path" fill="none" stroke="var(--leaf)" stroke-width="2.5" stroke-dasharray="7 5" stroke-opacity="0.8"></path>
+                <text id="estimate-label" class="fc-label" text-anchor="middle">illustrative estimate</text>
                 <path id="arc-fill-path" fill="url(#arc-fill)" stroke="none"></path>
                 <path id="arc-line-path" fill="none" stroke="var(--leaf)" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"></path>
                 <circle id="now-glow" class="now-glow" r="10" fill="var(--leaf)" opacity="0.5"></circle>
@@ -1026,6 +1028,7 @@ function renderHero(isNight) {
     const byNow = isNight ? '' : ' by now';
     $('hero-sub-yesterday').textContent = vy == null ? '' : Math.abs(vy) < 50 ? `about the same as yesterday${byNow}` :
       `${fmtIN(1).format(Math.abs(vy) / 1000)} kWh ${vy >= 0 ? 'more' : 'less'} than yesterday${byNow}`;
+    if (state.today.estimated_morning_wh) $('hero-sub-yesterday').textContent = `Includes ~${fmtIN(1).format(state.today.estimated_morning_wh / 1000)} kWh from the inverter counter; morning line is illustrative`;
     const tm = forecastTomorrow();
     if (fc && !isNight && nowMin >= hhmmToMin(state.sun.sunrise)) {
       $('v-forecast').innerHTML = html(fmtEnergy(madeWh + forecastRemainingWh(fc, nowMin)));
@@ -1122,6 +1125,16 @@ function hourlyActualWh(series) {
   return out;
 }
 
+// Three straight segments are an illustration of the energy between the
+// counters, not observations. Its area equals the estimated energy.
+function illustrativeMorning(sunrise, first, wh, capKw) {
+  if (!first || !wh || first[0] <= sunrise) return [];
+  const hours = (first[0] - sunrise) / 60;
+  const mid = 2 * (wh / 1000) / hours - first[1] / 2;
+  if (mid < 0 || mid > capKw) return [];
+  return [[sunrise, 0], [(sunrise + first[0]) / 2, mid], first];
+}
+
 function drawArc(isNight) {
   lastIsNight = isNight;
   const fc = forecastToday();
@@ -1171,6 +1184,11 @@ function drawArc(isNight) {
     $(id).setAttribute('y', Math.max(PAD_T + 14, at[1] - 10));
     show(id, true);
   };
+
+  const estimate = illustrativeMorning(sunriseMin, todayPts[0], state.today.estimated_morning_wh, capKw);
+  const estXY = estimate.map(p => [x(p[0]), y(p[1])]);
+  $('estimate-path').setAttribute('d', !hourly && estXY.length ? 'M ' + estXY.map(p => p.join(',')).join(' L ') : '');
+  label('estimate-label', !hourly && estXY.length ? estXY[1] : null);
 
   // Clear sky: the whole day, as the ceiling today could have reached.
   const clearXY = fcPts.filter(p => p[0] >= sunriseMin && p[0] <= sunsetMin).map(p => [x(p[0]), y(p[2])]);
@@ -1682,7 +1700,7 @@ function dayData(iso) {
   if (iso === todayIso()) {
     const t = state.today;
     const f = forecastToday();
-    return { date: iso, series: t.series || [], produced_wh: t.produced_wh, peak_w: t.peak_w, peak_at: t.peak_at, sunrise: state.sun.sunrise, sunset: state.sun.sunset,
+    return { date: iso, series: t.series || [], produced_wh: t.produced_wh, estimated_morning_wh: t.estimated_morning_wh, peak_w: t.peak_w, peak_at: t.peak_at, sunrise: state.sun.sunrise, sunset: state.sun.sunset,
       weather: f ? { code: f.weather_code, cloud_pct: f.cloud_pct, precip_mm: f.precip_mm, temp_min: f.temp_min, temp_max: f.temp_max } : null,
       events: (state.events || []).filter(e => e.date === iso) };
   }
@@ -1719,7 +1737,7 @@ function renderDay() {
   const data = dayData(iso);
   const when = isToday ? 'so far today' : iso === shiftDate(todayIso(), -1) ? 'Yesterday' : '';
   const sky = data && data.weather ? dayWeatherPhrase(data.weather) : '';
-  const sub = cap1([when, sky].filter(Boolean).join('. '));
+  const sub = cap1([when, data?.estimated_morning_wh ? `Includes ~${fmtIN(1).format(data.estimated_morning_wh / 1000)} kWh estimated from the counter; dashed line is illustrative` : '', sky].filter(Boolean).join('. '));
   $('day-title').innerHTML = `${wd} ${d} ${MONTH_FULL[m - 1]}${yearPart}<span class="sub">${esc(sub)}</span>`;
   $('day-next').disabled = iso >= todayIso();
   const inst = state.plant.install_date;
@@ -1800,6 +1818,8 @@ function drawDay(data, pts) {
   const xy = inRange.map(p => [x(p[0]), y(p[1])]);
   const line = smoothPath(xy);
   const fill = xy.length ? line + `L ${xy[xy.length - 1][0]},${y(0)} L ${xy[0][0]},${y(0)} Z` : '';
+  const estimate = illustrativeMorning(hhmmToMin(data.sunrise), inRange[0], data.estimated_morning_wh, capKw).map(p => [x(p[0]), y(p[1])]);
+  const estimatePath = estimate.length ? 'M ' + estimate.map(p => p.join(',')).join(' L ') : '';
   let peak = inRange[0];
   for (const p of inRange) if (p[1] > peak[1]) peak = p;
   const noon = 12 * 60;
@@ -1819,6 +1839,7 @@ function drawDay(data, pts) {
     <line x1="0" x2="${W}" y1="${y(0)}" y2="${y(0)}" stroke="var(--mist)" stroke-width="1.5"/>
     ${ticks.map(t => `<text class="axis" x="${Math.min(W, Math.max(0, x(t.m)))}" y="${H - 10}" text-anchor="${t.anchor}">${t.label}</text>`).join('')}
     <path d="${fill}" fill="url(#day-fill)"/>
+    <path d="${estimatePath}" fill="none" stroke="var(--leaf)" stroke-width="2.5" stroke-dasharray="7 5"/>
     <path d="${line}" fill="none" stroke="var(--leaf)" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
     <circle cx="${x(peak[0])}" cy="${y(peak[1])}" r="5" fill="var(--leaf)" stroke="var(--paper)" stroke-width="2"/>
     <line id="day-guide" x1="0" x2="0" y1="${PAD_T}" y2="${y(0)}" stroke="var(--ink-soft)" stroke-width="1" stroke-dasharray="3 4" style="display:none"/>

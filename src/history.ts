@@ -19,7 +19,7 @@ import { buildDay, DEFAULT_PR, fetchOpenMeteo, mockWeather, panelSetup } from ".
 import * as mapping from "./mapping";
 import type { CurvePoint, DayWeather, LogEvent, Month, State } from "./model";
 import * as sun from "./sun";
-import { dayCurve, dayProducedWh, fillMonthDays, loadDay, monthFromTotals, monthTotals, stickEnabled, tzMin } from "./stick";
+import { dayCurve, dayProducedWh, fillMonthDays, loadDay, localDate, missingMorningWh, monthFromTotals, monthTotals, stickEnabled, tzMin } from "./stick";
 
 const DAY_CACHE_TTL = 400 * 86400;
 const MONTH_CACHE_TTL = 400 * 86400;
@@ -28,6 +28,7 @@ export interface DayDetail {
   date: string;
   series: CurvePoint[];
   produced_wh: number;
+  estimated_morning_wh?: number;
   peak_w: number;
   peak_at: string;
   sunrise: string;
@@ -128,6 +129,7 @@ export async function dayDetail(env: Env, dateParam: string | null): Promise<Day
       date,
       series: t.series,
       produced_wh: t.produced_wh,
+      ...(t.estimated_morning_wh ? { estimated_morning_wh: t.estimated_morning_wh } : {}),
       peak_w: t.peak_w,
       peak_at: t.peak_at,
       sunrise,
@@ -150,9 +152,12 @@ export async function dayDetail(env: Env, dateParam: string | null): Promise<Day
 
   let series: CurvePoint[];
   let curveWh: number;
+  let estimatedMorning = 0;
   if (fromStick) {
     series = dayCurve(stickRecs, tzMin(env));
-    curveWh = dayProducedWh(stickRecs);
+    const previous = await loadDay(env, localDate(stickRecs[0]!.t - 86400, tzMin(env)));
+    estimatedMorning = missingMorningWh(env, stickRecs, previous, tzMin(env));
+    curveWh = dayProducedWh(stickRecs) + estimatedMorning;
   } else if (state && dayNum === todayNum - 1 && state.yesterday.series.length) {
     series = state.yesterday.series;
     curveWh = state.yesterday.produced_wh;
@@ -199,6 +204,7 @@ export async function dayDetail(env: Env, dateParam: string | null): Promise<Day
     date,
     series,
     produced_wh: counterWh ?? curveWh,
+    ...(estimatedMorning ? { estimated_morning_wh: estimatedMorning } : {}),
     ...peakOf(series),
     sunrise,
     sunset,
