@@ -321,7 +321,8 @@ button:active:not(:disabled) { transform: scale(0.97); }
    never wrap the stats below the chart the way flex + gap arithmetic could
    (a fixed-width chart plus its gap plus the stats' natural width came
    within ~10px of the row's available width, so flex-wrap kicked in). */
-.month-body, .year-body { display: grid; grid-template-columns: max-content 1fr; gap: 56px; align-items: start; }
+.month-body { display: grid; grid-template-columns: max-content 1fr; gap: 56px; align-items: start; }
+.year-body { display: grid; grid-template-columns: minmax(0, 1fr) 280px; gap: 56px; align-items: start; }
 @media (max-width: 1099px) { .month-body, .year-body { grid-template-columns: 1fr; } }
 .stats-col { display: flex; flex-direction: column; gap: 24px; padding-top: 8px; min-width: 0; }
 @media (max-width: 1099px) { .stats-col { padding-top: 20px; flex-direction: row; flex-wrap: wrap; gap: 24px 40px; } }
@@ -347,24 +348,20 @@ button:active:not(:disabled) { transform: scale(0.97); }
   .cal-day { width: auto; height: auto; aspect-ratio: 1; padding: 6px 8px; }
 }
 
-/* year strip */
-/* min-width: 0 overrides the grid item default of min-width: auto (=
-   min-content) — without it, a grid item can't shrink below its content's
-   intrinsic width even when the track is narrower, which is exactly what
-   overflowed the card's right edge at 375px (year-chart wanted ~365px
-   in a 343px track). */
-.year-chart { width: 100%; max-width: 580px; min-width: 0; }
-.year-bars { display: flex; align-items: flex-end; gap: 8px; height: 170px; position: relative; }
-.not-installed-note { position: absolute; left: 0; bottom: 8px; font-size: var(--fs-small); color: var(--ink-soft); white-space: nowrap; pointer-events: none; }
-@media (max-width: 480px) { .year-bars { height: 120px; } }
-.year-col { flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; align-items: center; justify-content: flex-end; height: 100%; gap: 6px; }
-.year-col .val { font-size: 13px; font-weight: 600; color: var(--ink); }
-.year-bar { width: 22px; max-width: 60%; background: var(--leaf); border-radius: 5px 5px 0 0; }
-.year-bar.dash { width: 14px; height: 2px; background: var(--mist-strong); border-radius: 1px; }
-.year-baseline { height: 1px; background: var(--mist); }
-.year-labels { display: flex; gap: 8px; padding-top: 8px; }
-.year-labels span { flex: 1 1 0; text-align: center; font-size: var(--fs-small); color: var(--ink-soft); }
-.year-labels span.current { color: var(--ink); font-weight: 600; }
+/* year production curve */
+.year-chart { width: 100%; max-width: 720px; min-width: 0; height: 240px; position: relative; }
+.year-chart svg { width: 100%; height: 100%; display: block; overflow: visible; }
+.year-chart .axis { font-size: 12px; fill: var(--ink-soft); }
+.year-chart .grid-line { stroke: var(--mist); stroke-width: 1; stroke-dasharray: 3 5; }
+.year-chart .baseline { stroke: var(--mist-strong); stroke-width: 1; }
+.year-chart .production-line { fill: none; stroke: var(--grid); stroke-width: 3; stroke-linecap: round; stroke-linejoin: round; }
+.year-chart .production-fill { fill: url(#year-fill); }
+.year-month { cursor: pointer; }
+.year-hit { fill: transparent; }
+.year-point { fill: var(--paper); stroke: var(--grid); stroke-width: 2; opacity: 0; pointer-events: none; transition: opacity 0.12s; }
+.year-month:hover .year-point, .year-month:focus .year-point, .year-month.viewing .year-point, .year-month.current .year-point { opacity: 1; }
+.year-before { fill: var(--ink-soft); font-size: 12px; }
+@media (max-width: 600px) { .year-chart { height: 210px; } }
 
 /* System: current state is a headline above the log, the table holds only
    the log, and fixed metadata recedes into a footer. */
@@ -433,10 +430,6 @@ button:active:not(:disabled) { transform: scale(0.97); }
 .cal-day[data-date] { cursor: pointer; transition: box-shadow 0.12s; }
 .cal-day[data-date]:hover { box-shadow: 0 0 0 2px var(--leaf-deep) inset; }
 .cal-day.selected { box-shadow: 0 0 0 2px var(--leaf-deep) inset; }
-.year-col[data-ym] { cursor: pointer; }
-.year-col[data-ym]:hover .year-bar { filter: brightness(1.12); }
-.year-col.viewing .year-bar { box-shadow: 0 0 0 2px var(--leaf-deep); }
-.year-labels span.viewing { color: var(--leaf-deep); font-weight: 600; }
 
 /* day detail dialog */
 .day-dialog { border: none; padding: 0; background: transparent; color: var(--ink); max-width: none; max-height: none; width: min(760px, calc(100vw - 32px)); overflow: visible; }
@@ -586,9 +579,7 @@ button:active:not(:disabled) { transform: scale(0.97); }
         <h2 class="section-head" id="year-head">2026</h2>
         <div class="year-body">
           <div class="year-chart">
-            <div class="year-bars" id="year-bars"></div>
-            <div class="year-baseline"></div>
-            <div class="year-labels" id="year-labels"></div>
+            <svg id="year-svg" role="img" aria-label="Monthly solar energy produced this year. Choose a month to see its daily output."></svg>
           </div>
           <div class="stats-col" id="year-stats"></div>
         </div>
@@ -1450,22 +1441,44 @@ function renderYear() {
   const now = istNow();
   $('year-head').textContent = String(state.year.year || now.getUTCFullYear());
   const months = state.year.months || [];
-  const maxWh = Math.max(1, ...months.map(m => m.produced_wh || 0));
   const curMonth = state.month.month || (now.getUTCMonth() + 1);
   const anyNotInstalled = months.some(m => m.not_installed);
   const [vy, vm] = viewYm || curYm();
   const viewingMonth = (state.year.year === vy) ? vm : null;
-  const barsHtml = months.map(m => {
-    if (m.not_installed) return `<div class="year-col"><div class="year-bar dash"></div></div>`;
-    if (m.produced_wh == null) return `<div class="year-col"></div>`;
-    const h = Math.max(2, (m.produced_wh / maxWh) * 170);
+  const svg = $('year-svg');
+  const W = Math.max(300, Math.round(svg.parentElement.clientWidth || 720));
+  const H = Math.max(180, Math.round(svg.parentElement.clientHeight || 240));
+  const PAD_L = 46, PAD_R = 12, PAD_T = 14, PAD_B = 34;
+  svg.setAttribute('viewBox', `0 0 ${W} ${H}`);
+
+  const values = months.filter(m => m.produced_wh != null && !m.not_installed).map(m => m.produced_wh / 1000);
+  const rawMax = Math.max(1, ...values);
+  const pow10 = 10 ** Math.floor(Math.log10(rawMax));
+  const norm = rawMax / pow10;
+  const nice = norm <= 1 ? 1 : norm <= 2 ? 2 : norm <= 5 ? 5 : 10;
+  const yMax = nice * pow10;
+  const x = (month) => PAD_L + ((month - 1) / 11) * (W - PAD_L - PAD_R);
+  const y = (kwh) => H - PAD_B - (Math.max(0, kwh) / yMax) * (H - PAD_B - PAD_T);
+
+  const points = months.filter(m => m.produced_wh != null && !m.not_installed).map(m => [x(m.month), y(m.produced_wh / 1000)]);
+  const line = smoothPath(points);
+  const area = points.length > 1 ? `${line} L ${points[points.length - 1][0]},${y(0)} L ${points[0][0]},${y(0)} Z` : '';
+  const gridLines = [0, 0.25, 0.5, 0.75, 1].map(t => {
+    const yy = y(yMax * t);
+    const v = yMax * t;
+    return `<line class="${t === 0 ? 'baseline' : 'grid-line'}" x1="${PAD_L}" x2="${W - PAD_R}" y1="${yy}" y2="${yy}"/><text class="axis" x="${PAD_L - 9}" y="${yy + 4}" text-anchor="end">${fmtIN(v >= 10 ? 0 : 1).format(v)}</text>`;
+  }).join('');
+  const labels = Array.from({ length: 12 }, (_, i) => `<text class="axis" x="${x(i + 1)}" y="${H - 8}" text-anchor="middle">${MONTH_NAMES[i]}</text>`).join('');
+  const hitW = Math.max(16, (W - PAD_L - PAD_R) / 11);
+  const hits = months.filter(m => m.produced_wh != null && !m.not_installed).map(m => {
     const kwh = fmtIN(0).format(m.produced_wh / 1000);
     const tip = `${MONTH_NAMES[m.month-1]} ${state.year.year}: ${kwh} kWh`;
-    return `<div class="year-col${m.month === viewingMonth ? ' viewing' : ''}" data-ym="${ymKey(state.year.year, m.month)}" role="button" tabindex="0" aria-label="${tip}. Show this month."><div class="val">${kwh}</div><div class="year-bar" style="height:${h}px" data-tip="${tip}"></div></div>`;
-  }).join('') + (anyNotInstalled ? `<div class="not-installed-note">Before the panels went up</div>` : '');
-  const bars = $('year-bars');
-  if (bars.__html !== barsHtml) { bars.__html = barsHtml; bars.innerHTML = barsHtml; attachTooltips(bars.querySelectorAll('[data-tip]')); }
-  $('year-labels').innerHTML = months.map(m => `<span class="${m.month === viewingMonth ? 'viewing' : (m.month === curMonth ? 'current' : '')}">${MONTH_NAMES[m.month-1]}</span>`).join('');
+    const cls = m.month === viewingMonth ? ' viewing' : (m.month === curMonth ? ' current' : '');
+    return `<g class="year-month${cls}" data-ym="${ymKey(state.year.year, m.month)}" data-tip="${tip}" role="button" tabindex="0" aria-label="${tip}. Show this month."><rect class="year-hit" x="${x(m.month) - hitW / 2}" y="${PAD_T}" width="${hitW}" height="${H - PAD_T - PAD_B}"/><circle class="year-point" cx="${x(m.month)}" cy="${y(m.produced_wh / 1000)}" r="4.5"/></g>`;
+  }).join('');
+  const before = anyNotInstalled ? `<text class="year-before" x="${PAD_L}" y="${H - PAD_B - 10}">Before the panels went up</text>` : '';
+  const chartHtml = `<defs><linearGradient id="year-fill" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="var(--grid)" stop-opacity="0.25"/><stop offset="100%" stop-color="var(--grid)" stop-opacity="0.02"/></linearGradient></defs>${gridLines}${labels}${before}${area ? `<path class="production-fill" d="${area}"/>` : ''}${line ? `<path class="production-line" d="${line}"/>` : ''}${hits}`;
+  if (svg.__html !== chartHtml) { svg.__html = chartHtml; svg.innerHTML = chartHtml; attachTooltips(svg.querySelectorAll('[data-tip]')); }
 
   const installDate = state.plant.install_date;
   const stats = [];
@@ -1848,7 +1861,7 @@ function wireHistory() {
     el.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); fn(e); } });
   };
   onActivate($('cal-grid'), (e) => { const c = e.target.closest('[data-date]'); if (c) openDay(c.dataset.date); });
-  onActivate($('year-bars'), (e) => {
+  onActivate($('year-svg'), (e) => {
     const c = e.target.closest('[data-ym]');
     if (!c) return;
     const [y, m] = c.dataset.ym.split('-').map(Number);
