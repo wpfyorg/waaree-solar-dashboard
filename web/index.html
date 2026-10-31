@@ -354,13 +354,12 @@ button:active:not(:disabled) { transform: scale(0.97); }
 .year-chart .axis { font-size: 12px; fill: var(--ink-soft); }
 .year-chart .grid-line { stroke: var(--mist); stroke-width: 1; stroke-dasharray: 3 5; }
 .year-chart .baseline { stroke: var(--mist-strong); stroke-width: 1; }
-.year-chart .production-line { fill: none; stroke: var(--grid); stroke-width: 3; stroke-linecap: round; stroke-linejoin: round; }
+.year-chart .production-line { fill: none; stroke: var(--leaf); stroke-width: 3; stroke-linecap: round; stroke-linejoin: round; }
 .year-chart .production-fill { fill: url(#year-fill); }
 .year-month { cursor: pointer; }
 .year-hit { fill: transparent; }
-.year-point { fill: var(--paper); stroke: var(--grid); stroke-width: 2; opacity: 0; pointer-events: none; transition: opacity 0.12s; }
+.year-point { fill: var(--paper); stroke: var(--leaf); stroke-width: 2; opacity: 0; pointer-events: none; transition: opacity 0.12s; }
 .year-month:hover .year-point, .year-month:focus .year-point, .year-month.viewing .year-point, .year-month.current .year-point { opacity: 1; }
-.year-before { fill: var(--ink-soft); font-size: 12px; }
 @media (max-width: 600px) { .year-chart { height: 210px; } }
 
 /* System: current state is a headline above the log, the table holds only
@@ -1442,7 +1441,6 @@ function renderYear() {
   $('year-head').textContent = String(state.year.year || now.getUTCFullYear());
   const months = state.year.months || [];
   const curMonth = state.month.month || (now.getUTCMonth() + 1);
-  const anyNotInstalled = months.some(m => m.not_installed);
   const [vy, vm] = viewYm || curYm();
   const viewingMonth = (state.year.year === vy) ? vm : null;
   const svg = $('year-svg');
@@ -1476,18 +1474,17 @@ function renderYear() {
     const cls = m.month === viewingMonth ? ' viewing' : (m.month === curMonth ? ' current' : '');
     return `<g class="year-month${cls}" data-ym="${ymKey(state.year.year, m.month)}" data-tip="${tip}" role="button" tabindex="0" aria-label="${tip}. Show this month."><rect class="year-hit" x="${x(m.month) - hitW / 2}" y="${PAD_T}" width="${hitW}" height="${H - PAD_T - PAD_B}"/><circle class="year-point" cx="${x(m.month)}" cy="${y(m.produced_wh / 1000)}" r="4.5"/></g>`;
   }).join('');
-  const before = anyNotInstalled ? `<text class="year-before" x="${PAD_L}" y="${H - PAD_B - 10}">Before the panels went up</text>` : '';
-  const chartHtml = `<defs><linearGradient id="year-fill" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="var(--grid)" stop-opacity="0.25"/><stop offset="100%" stop-color="var(--grid)" stop-opacity="0.02"/></linearGradient></defs>${gridLines}${labels}${before}${area ? `<path class="production-fill" d="${area}"/>` : ''}${line ? `<path class="production-line" d="${line}"/>` : ''}${hits}`;
+  const chartHtml = `<defs><linearGradient id="year-fill" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="var(--leaf)" stop-opacity="0.25"/><stop offset="100%" stop-color="var(--leaf)" stop-opacity="0.02"/></linearGradient></defs>${gridLines}${labels}${area ? `<path class="production-fill" d="${area}"/>` : ''}${line ? `<path class="production-line" d="${line}"/>` : ''}${hits}`;
   if (svg.__html !== chartHtml) { svg.__html = chartHtml; svg.innerHTML = chartHtml; attachTooltips(svg.querySelectorAll('[data-tip]')); }
 
-  const installDate = state.plant.install_date;
+  const yearTotalWh = months.reduce((sum, m) => sum + (m.produced_wh || 0), 0);
   const stats = [];
   stats.push({
-    figure: html(fmtEnergy(state.year.since_install_wh || 0)),
-    label: installDate ? `since the panels went up on ${fmtDateLong(installDate, false)}` : 'since the panels went up',
+    figure: html(fmtEnergy(yearTotalWh)),
+    label: `so far in ${state.year.year || now.getUTCFullYear()}`,
   });
   if (state.plant.price_per_kwh) {
-    stats.push({ figure: fmtCurrency((state.year.since_install_wh || 0) / 1000 * state.plant.price_per_kwh), label: 'worth, all told' });
+    stats.push({ figure: fmtCurrency(yearTotalWh / 1000 * state.plant.price_per_kwh), label: 'worth so far this year' });
   }
   $('year-stats').innerHTML = stats.map(s => `<div class="stat"><div class="figure">${s.figure}</div><div class="label">${s.label}</div></div>`).join('');
 }
