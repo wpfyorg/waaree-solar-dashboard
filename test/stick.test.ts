@@ -269,6 +269,7 @@ describe("overlayStick", () => {
     st.live.solar_w = 1500;
     expect(await overlayStick(e, st, nowSec)).toBe(true);
     expect(st.live.solar_w).toBe(2000);
+    expect(st.live.source).toBe("stick");
     expect(st.today.series.length).toBeGreaterThan(50);
   });
 
@@ -282,6 +283,16 @@ describe("overlayStick", () => {
     expect(await overlayStick(e, st, nowSec + 3 * 3600)).toBe(false);
     expect(st.live.solar_w).toBe(1500);
     expect(st.today.series).toHaveLength(0);
+  });
+
+  it("accepts zero from a successful cloud poll when local data is stale", async () => {
+    const kv = new FakeKV();
+    const e = env(kv);
+    await handleIngest(new Request("https://x", { method: "POST", headers: { Authorization: "Bearer sekrit" }, body: JSON.stringify({ records: morning() }) }), e);
+    const st = unconfiguredState("2026-10-08T09:00:00Z");
+    st.live.source = "waaree";
+    expect(await overlayStick(e, st, nowSec + 3 * 3600, true)).toBe(false);
+    expect(st.live).toMatchObject({ solar_w: 0, source: "waaree" });
   });
 
   it("takes over from a newer WAAREE poll that only got zeros", async () => {
@@ -345,5 +356,13 @@ describe("fillMonthDays", () => {
     expect(m.days.map((d) => d.produced_wh)).toEqual([3000, 5000, 100]);
     expect(m.total_wh).toBe(8100);
     expect(m.best_day).toEqual({ day: 2, produced_wh: 5000 });
+  });
+  it("replaces a cloud value when a complete local day is available", () => {
+    const m = { year: 2026, month: 10, total_wh: 3000, best_day: { day: 1, produced_wh: 3000 }, days: [{ day: 1, produced_wh: 3000, not_installed: false }] };
+    expect(fillMonthDays(m, new Map([[1, 5000]]), true)).toBe(true);
+    expect(m.total_wh).toBe(5000);
+    expect(m.best_day?.produced_wh).toBe(5000);
+    expect(fillMonthDays(m, new Map([[1, 0]]), true)).toBe(true);
+    expect(m.total_wh).toBe(0);
   });
 });

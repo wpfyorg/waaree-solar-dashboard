@@ -738,19 +738,19 @@ function render() {
   const ageSec = (Date.now() - new Date(state.live.updated_at).getTime()) / 1000;
   // The worker polls every 5 minutes, so figures up to ~5.5 min old are
   // normal. Only call them stale once a whole poll has been missed.
-  const isStale = state.status === 'stale' || (state.status === 'ok' && ageSec > STALE_SEC);
+  const isStale = state.status === 'stale' || (state.status === 'ok' && ageSec > (state.live.source === 'stick' ? 16 * 60 : STALE_SEC));
 
   if (state.status === 'auth_failed') $('banner-auth').classList.add('show');
   else if (state.status === 'api_error') { $('api-msg').textContent = "WAAREE isn't responding right now. We'll keep trying."; $('banner-api').classList.add('show'); }
   else if (isStale) {
     $('banner-stale').classList.add('show');
     const t = new Date(state.live.updated_at).toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit', hour12: true }).toLowerCase();
-    $('stale-msg').textContent = `Couldn't get new figures from WAAREE since ${t}. The dashboard keeps trying every 5 minutes.`;
+    $('stale-msg').textContent = `Couldn't get new inverter figures since ${t}. The dashboard keeps trying every 5 minutes.`;
   }
 
   const dotEl = $('status-dot'), textEl = $('status-text');
   if (isStale) { dotEl.className = 'dot hollow'; textEl.textContent = `Last updated ${relTime(ageSec)}`; }
-  else { dotEl.className = 'dot live'; textEl.textContent = `Live, updated ${relTime(ageSec)}`; }
+  else { dotEl.className = 'dot live'; textEl.textContent = `Live${state.live.source === 'stick' ? ' · local' : state.live.source === 'waaree' ? ' · WAAREE' : ''}, updated ${relTime(ageSec)}`; }
 
   $('hero').classList.toggle('stale', isStale);
 
@@ -769,6 +769,11 @@ function render() {
 const STALE_SEC = 11 * 60;
 let diag = null; // why the panels aren't producing, when it isn't the weather
 
+function localLive() {
+  const age = (Date.now() - Date.parse(state.live.updated_at)) / 1000;
+  return state.live.source === 'stick' && Number.isFinite(age) && age >= -60 && age <= 16 * 60;
+}
+
 // ---- outages and the system log ----
 // The worker keeps a log (state.events, newest first) of power cuts,
 // inverter drop-outs and WAAREE alarms; see src/events.ts for how cuts are
@@ -784,16 +789,16 @@ function diagnose(isNight, isStale) {
   if (isNight || isStale) return null;
   const d = (state.devices || [])[0];
   const alarms = (state.events || []).filter(e => e.kind === 'alarm' && e.date === todayIso());
-  if (d && d.status === 2) {
+  if (d && d.status === 2 && !localLive()) {
     return { kind: 'fault', title: 'The inverter is reporting a fault.',
       detail: alarms.length && alarms[0].detail ? `WAAREE says: ${alarms[0].detail}.` : "Check the inverter's display for an error code." };
   }
   const cur = todayOutages().find(sp => sp.ongoing);
   if (!cur) return null;
   const since = to12h(hmOf(cur.from));
-  if (cur.kind === 'no_data' || (d && d.status === 3)) {
+  if (cur.kind === 'no_data' || (d && d.status === 3 && !localLive())) {
     return { kind: 'offline', title: `No word from the inverter since ${since}.`,
-      detail: 'WAAREE itself is answering, so the problem is at home. The inverter may have lost power, or its Wi-Fi may be down.' };
+      detail: 'No inverter readings arrived. The inverter, gateway or network connection may be unavailable.' };
   }
   const alarm = alarms.find(a => hhmmToMin(a.from) >= cur.from - 30);
   if (alarm && alarm.detail) return { kind: 'fault', title: `Stopped at ${since}, with an alarm.`, detail: `WAAREE says: ${alarm.detail}.` };
@@ -1535,34 +1540,38 @@ function renderSystem(isNight) {
   const alarms = state.alarms || [];
   const p = state.plant;
   const d = devs[0];
+  const local = localLive();
   let out = '';
   let statusClass = '';
   let statusTitle = '';
   let statusDetail = '';
 
   // Current status becomes the first row in the system table.
-  if (!d) {
+  if (!d && !local) {
     statusClass = 'rest';
     statusTitle = 'Waiting';
     statusDetail = 'Inverter details have not arrived from WAAREE yet.';
   } else if (alarms.length) {
     statusClass = 'alert';
-    statusTitle = alarms.length === 1 ? '1 alarm today' : `${alarms.length} alarms today`;
-    statusDetail = 'The inverter needs attention.';
+    statusTitle = alarms.length === 1 ? 'WAAREE reports 1 alarm today' : `WAAREE reports ${alarms.length} alarms today`;
+    statusDetail = local ? 'Local readings are arriving. Check the reported alarm.' : 'The inverter needs attention.';
   } else if (diag) {
     statusClass = 'alert';
     statusTitle = esc(diag.title);
     statusDetail = 'The latest readings need attention.';
-  } else if (d.status === 2) {
+  } else if (d && d.status === 2) {
     statusClass = 'alert';
-    statusTitle = 'Inverter fault';
-    statusDetail = 'The inverter is reporting a fault.';
-  } else if (d.status !== 1 && isNight) {
+    statusTitle = local ? 'WAAREE reports a fault' : 'Inverter fault';
+    statusDetail = local ? 'Local inverter readings are still arriving. Check the inverter for an error.' : 'The inverter is reporting a fault.';
+  } else if (local) {
+    statusTitle = 'Inverter online';
+    statusDetail = 'Receiving local inverter readings.';
+  } else if (d && d.status !== 1 && isNight) {
     // An inverter is always "offline" at night; not something to flag.
     statusClass = 'rest';
     statusTitle = 'All quiet';
     statusDetail = 'The inverter sleeps until sunrise.';
-  } else if (d.status !== 1) {
+  } else if (d && d.status !== 1) {
     statusClass = 'alert';
     statusTitle = 'Inverter offline';
     statusDetail = 'No live inverter connection right now.';
@@ -1643,9 +1652,9 @@ function logLine(e) {
     return { icon: 'ic-alert', cls: 'alarm', title: 'Inverter alarm', at: from, detail: e.detail ? esc(e.detail) : 'No details from WAAREE.' };
   }
   const mins = hhmmToMin(e.to) - hhmmToMin(e.from);
-  const lost = e.lost_wh != null && e.lost_wh >= 100 ? ` About ${fmtKwh(e.lost_wh)} missed.` : '';
+  const lost = e.lost_wh != null && e.lost_wh >= 100 ? ` About ${fmtKwh(e.lost_wh)} of possible output estimated.` : '';
   const title = e.kind === 'no_data' ? 'Inverter went quiet' : 'Power cut';
-  const why = e.kind === 'no_data' ? 'WAAREE stopped receiving readings.' : 'The inverter stayed online, but the panels produced nothing.';
+  const why = e.kind === 'no_data' ? 'No inverter readings were recorded.' : 'The inverter stayed online, but the panels produced nothing.';
   return {
     icon: e.kind === 'no_data' ? 'ic-clock' : 'ic-alert', cls: e.kind, title,
     at: e.ongoing ? `since ${from}` : `${from} to ${to12h(e.to)}`,

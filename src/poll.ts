@@ -31,7 +31,7 @@ import {
   type State,
 } from "./model";
 import * as sun from "./sun";
-import { loadLink, overlayStick, stickEnabled } from "./stick";
+import { loadLink, overlayStick, stickEnabled, STICK_FRESH_S } from "./stick";
 
 const HISTORY_INTERVAL_SECONDS = 15 * 60; // "history... only if older than 15 min"
 const YESTERDAY_INTERVAL_SECONDS = 60 * 60; // refreshed hourly
@@ -113,6 +113,7 @@ export async function runPoll(env: Env, nowOverrideParam?: number | null): Promi
     } else if (env.WAAREE_USERNAME && env.WAAREE_PASSWORD_MD5) {
       try {
         newState = await livePoll(env, doHistory, doYesterday, prevHomeW);
+        newState.live.source = "waaree";
       } catch (e) {
         failure = e;
       }
@@ -130,7 +131,7 @@ export async function runPoll(env: Env, nowOverrideParam?: number | null): Promi
 
     const merged = mergeUpdate(prevState, newState, doHistory, doYesterday);
     applyPlantOverrides(merged.plant, env);
-    const fromStick = await overlayStick(env, merged, now);
+    const fromStick = await overlayStick(env, merged, now, !failure && newState.live.source === "waaree");
     merged.waaree_link = await loadLink(env);
     if (failure && !fromStick) {
       await applyError(env, failure);
@@ -285,7 +286,7 @@ function recomputeStaleness(state: State): void {
   if (state.status !== "ok") return;
   const updated = parseRfc3339(state.live.updated_at);
   if (updated === null) return;
-  if (nowSeconds() - updated > STALE_AFTER_SECONDS) {
+  if (nowSeconds() - updated > (state.live.source === "stick" ? STICK_FRESH_S : STALE_AFTER_SECONDS)) {
     state.status = "stale";
   }
 }

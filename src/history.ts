@@ -19,7 +19,7 @@ import { buildDay, DEFAULT_PR, fetchOpenMeteo, mockWeather, panelSetup } from ".
 import * as mapping from "./mapping";
 import type { CurvePoint, DayWeather, LogEvent, Month, State } from "./model";
 import * as sun from "./sun";
-import { dayCurve, dayProducedWh, fillMonthDays, loadDay, localDate, missingMorningWh, monthFromTotals, monthTotals, stickEnabled, tzMin } from "./stick";
+import { completeLocalDay, dayCurve, dayProducedWh, fillMonthDays, loadDay, localDate, missingMorningWh, monthFromTotals, monthTotals, stickEnabled, tzMin } from "./stick";
 
 const DAY_CACHE_TTL = 400 * 86400;
 const MONTH_CACHE_TTL = 400 * 86400;
@@ -142,20 +142,17 @@ export async function dayDetail(env: Env, dateParam: string | null): Promise<Day
   }
 
   const key = `day2:${date}`;
-  const cached = await env.SOLAR_KV.get(key);
-  if (cached) return withAlarms(JSON.parse(cached) as DayDetail, alarms);
-
-  // The stick's own records, for days WAAREE's cloud never got (or can't
-  // serve any more). They are already in KV, so nothing is cached here.
   const stickRecs = stickEnabled(env) ? await loadDay(env, date) : [];
   const fromStick = stickRecs.length >= 3;
+  const previous = fromStick ? await loadDay(env, localDate(stickRecs[0]!.t - 86400, tzMin(env))) : [];
+  const cached = await env.SOLAR_KV.get(key);
+  if (cached && !completeLocalDay(env, stickRecs, previous, tzMin(env))) return withAlarms(JSON.parse(cached) as DayDetail, alarms);
 
   let series: CurvePoint[];
   let curveWh: number;
   let estimatedMorning = 0;
   if (fromStick) {
     series = dayCurve(stickRecs, tzMin(env));
-    const previous = await loadDay(env, localDate(stickRecs[0]!.t - 86400, tzMin(env)));
     estimatedMorning = missingMorningWh(env, stickRecs, previous, tzMin(env));
     curveWh = dayProducedWh(stickRecs) + estimatedMorning;
   } else if (state && dayNum === todayNum - 1 && state.yesterday.series.length) {
@@ -252,7 +249,11 @@ export async function monthDetail(env: Env, ymParam: string | null): Promise<Mon
   const key = `month:${y}-${pad(m)}`;
   if (!isCurrent) {
     const cached = await env.SOLAR_KV.get(key);
-    if (cached) return JSON.parse(cached) as Month;
+    if (cached) {
+      const month = JSON.parse(cached) as Month;
+      if (stickEnabled(env)) fillMonthDays(month, await monthTotals(env, y, m, true), true);
+      return month;
+    }
   }
 
   if (isMock(env)) {
@@ -279,5 +280,6 @@ export async function monthDetail(env: Env, ymParam: string | null): Promise<Mon
   if (stickEnabled(env) && month.days.some((x) => !x.not_installed && !x.produced_wh)) {
     fillMonthDays(month, await monthTotals(env, y, m));
   }
+  if (stickEnabled(env)) fillMonthDays(month, await monthTotals(env, y, m, true), true);
   return month;
 }

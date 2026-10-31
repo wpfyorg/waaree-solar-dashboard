@@ -160,6 +160,18 @@ export function missingMorningWh(env: Env, today: StickRecord[], previous: Stick
   return missing;
 }
 
+/** A finished day can replace a cloud daily total only with adequate coverage. */
+export function completeLocalDay(env: Env, records: StickRecord[], previous: StickRecord[], tz: number): boolean {
+  if (records.length < 3) return false;
+  const first = records[0]!, last = records[records.length - 1]!;
+  const [y, m, d] = mapping.civilFromDays(Math.floor((first.t + tz * 60) / 86400));
+  const times = sun.sunTimes(Number(env.LAT) || sun.DEFAULT_LAT, Number(env.LON) || sun.DEFAULT_LON, y, m, d);
+  const minutes = (v: string) => Number(v.slice(0, 2)) * 60 + Number(v.slice(3, 5));
+  if (minutes(localHHMM(last.t, tz)) < minutes(times.sunset) - 30) return false;
+  if (minutes(localHHMM(first.t, tz)) > minutes(times.sunrise) + 60 && !missingMorningWh(env, records, previous, tz)) return false;
+  return records.every((r, i) => !i || (r.t > records[i - 1]!.t && r.t - records[i - 1]!.t <= MAX_GAP_S));
+}
+
 function peakOf(points: CurvePoint[]): { peak_w: number; peak_at: string } {
   let peak_w = 0;
   let peak_at = "";
@@ -205,11 +217,11 @@ function parseIso(s: string): number {
 
 /** Month with the given days' totals filled from the stick where `month`
  * has nothing; unfilled days keep their value. Returns true if it changed. */
-export function fillMonthDays(month: Month, totals: Map<number, number>): boolean {
+export function fillMonthDays(month: Month, totals: Map<number, number>, preferLocal = false): boolean {
   let changed = false;
   for (const d of month.days) {
     const wh = totals.get(d.day);
-    if (wh !== undefined && wh > 0 && !d.not_installed && !(d.produced_wh && d.produced_wh > 0)) {
+    if (wh !== undefined && (wh > 0 || preferLocal) && !d.not_installed && (preferLocal || !(d.produced_wh && d.produced_wh > 0)) && d.produced_wh !== wh) {
       d.produced_wh = wh;
       changed = true;
     }
@@ -224,7 +236,7 @@ export function fillMonthDays(month: Month, totals: Map<number, number>): boolea
 }
 
 /** Day totals for a month, from whatever stick days are stored. */
-export async function monthTotals(env: Env, y: number, m: number): Promise<Map<number, number>> {
+export async function monthTotals(env: Env, y: number, m: number, completeOnly = false): Promise<Map<number, number>> {
   const n = mapping.daysFromCivil(m === 12 ? y + 1 : y, m === 12 ? 1 : m + 1, 1) - mapping.daysFromCivil(y, m, 1);
   const days = Array.from({ length: n }, (_, i) => i + 1);
   const lists = await Promise.all(days.map((d) => loadDay(env, `${String(y).padStart(4, "0")}-${pad(m)}-${pad(d)}`)));
@@ -232,7 +244,8 @@ export async function monthTotals(env: Env, y: number, m: number): Promise<Map<n
   const prevDate = localDate(mapping.daysFromCivil(y, m, 1) * 86400 - tzMin(env) * 60 - 1, tzMin(env));
   const prevMonthLast = await loadDay(env, prevDate);
   lists.forEach((l, i) => {
-    if (l.length) out.set(days[i]!, dayProducedWh(l) + missingMorningWh(env, l, i ? lists[i - 1]! : prevMonthLast, tzMin(env)));
+    const previous = i ? lists[i - 1]! : prevMonthLast;
+    if (l.length && (!completeOnly || completeLocalDay(env, l, previous, tzMin(env)))) out.set(days[i]!, dayProducedWh(l) + missingMorningWh(env, l, previous, tzMin(env)));
   });
   return out;
 }
@@ -254,26 +267,23 @@ export function monthFromTotals(y: number, m: number, todayDay: number | null, t
  * Folds the stick's records into a polled `state` when they are newer than
  * what it holds. Returns true if anything changed. `nowSec` is real time.
  */
-export async function overlayStick(env: Env, state: State, nowSec: number): Promise<boolean> {
+export async function overlayStick(env: Env, state: State, nowSec: number, cloudAvailable = false): Promise<boolean> {
   if (!stickEnabled(env)) return false;
   const tz = tzMin(env);
   const todayD = localDate(nowSec, tz);
   const yesterdayD = localDate(nowSec - 86400, tz);
   const [today, yesterday] = await Promise.all([loadDay(env, todayD), loadDay(env, yesterdayD)]);
   const latest = today[today.length - 1] ?? yesterday[yesterday.length - 1];
-  if (!latest) return false;
-  // The stick is the primary source: while it is fresh it wins outright,
-  // since WAAREE's cloud keeps gaps and lags even when it is up. WAAREE is the
-  // backup once the stick goes quiet, but only while it reports real output:
-  // its updated_at is our poll time, not its data time, so a poll that got
-  // only zeros (cloud gone, or night) always looks newer.
-  const fresh = nowSec - latest.t <= STICK_FRESH_S;
-  if (!fresh && state.live.solar_w > 0 && latest.t <= parseIso(state.live.updated_at)) return false;
+  // A fresh stick wins; a successful cloud poll is the fallback when it is stale.
+  const fresh = !!latest && nowSec - latest.t >= -60 && nowSec - latest.t <= STICK_FRESH_S;
+  const useCloud = !latest || (!fresh && (cloudAvailable || (state.live.solar_w > 0 && latest.t <= parseIso(state.live.updated_at))));
 
   const price = state.plant.price_per_kwh;
-  state.has_meter = false;
-  state.live = { solar_w: fresh ? latest.ac_w : 0, home_w: null, export_w: null, import_w: null, updated_at: mapping.isoFromUnix(latest.t) };
-  if (fresh) state.status = "ok";
+  if (!useCloud && latest) {
+    state.has_meter = false;
+    state.live = { solar_w: fresh ? latest.ac_w : 0, home_w: null, export_w: null, import_w: null, updated_at: mapping.isoFromUnix(latest.t), source: "stick" };
+    if (fresh) state.status = "ok";
+  }
 
   const tPoints = dayCurve(today, tz);
   const yPoints = dayCurve(yesterday, tz);
@@ -281,7 +291,7 @@ export async function overlayStick(env: Env, state: State, nowSec: number): Prom
   const estimatedMorning = missingMorningWh(env, today, yesterday, tz);
   const producedToday = dayProducedWh(today) + estimatedMorning;
   const producedYesterday = dayProducedWh(yesterday) + missingMorningWh(env, yesterday, beforeYesterday, tz);
-  state.today = {
+  if (!useCloud) state.today = {
     series: tPoints,
     produced_wh: producedToday,
     ...(estimatedMorning ? { estimated_morning_wh: estimatedMorning } : {}),
@@ -292,10 +302,10 @@ export async function overlayStick(env: Env, state: State, nowSec: number): Prom
     exported_wh: null,
     imported_wh: null,
   };
-  if (yPoints.length) {
+  if (yPoints.length && (!useCloud || completeLocalDay(env, yesterday, beforeYesterday, tz))) {
     state.yesterday = { series: yPoints, produced_wh: producedYesterday };
     const cutoff = localHHMM(nowSec, tz);
-    state.today.vs_yesterday_wh = producedToday - mapping.energyUpTo(yPoints, cutoff);
+    state.today.vs_yesterday_wh = state.today.produced_wh - mapping.energyUpTo(yPoints, cutoff);
   }
 
   // Keep the month calendar current: every stored stick day this month fills
@@ -303,17 +313,18 @@ export async function overlayStick(env: Env, state: State, nowSec: number): Prom
   // read budget), and today's figure always comes from the stick.
   const [ty, tm, td] = mapping.civilFromDays(Math.floor((nowSec + tz * 60) / 86400));
   if (state.month.days.length && state.month.year === ty && state.month.month === tm) {
-    const totals = await monthTotals(env, ty, tm);
-    totals.set(td, producedToday);
-    if (yesterdayD.slice(0, 7) === todayD.slice(0, 7) && producedYesterday > 0) totals.set(td - 1, producedYesterday);
-    // Today's cloud figure is stale or missing; overwrite it, not just fill.
-    const d0 = state.month.days.find((d) => d.day === td);
-    if (d0) d0.produced_wh = null;
-    if (yesterdayD.slice(0, 7) === todayD.slice(0, 7) && missingMorningWh(env, yesterday, beforeYesterday, tz)) {
+    const totals = await monthTotals(env, ty, tm, true);
+    fillMonthDays(state.month, await monthTotals(env, ty, tm));
+    if (!useCloud) {
+      totals.set(td, producedToday);
+      const d0 = state.month.days.find((d) => d.day === td);
+      if (d0) d0.produced_wh = null;
+    }
+    if (yesterdayD.slice(0, 7) === todayD.slice(0, 7) && totals.has(td - 1)) {
       const d1 = state.month.days.find((d) => d.day === td - 1);
       if (d1) d1.produced_wh = null;
     }
-    fillMonthDays(state.month, totals);
+    fillMonthDays(state.month, totals, true);
 
     // Keep the yearly chart aligned with the corrected current-month
     // calendar. WAAREE's yearly report can lag far behind the stick-backed
@@ -323,7 +334,7 @@ export async function overlayStick(env: Env, state: State, nowSec: number): Prom
       if (ym && !ym.not_installed) ym.produced_wh = state.month.total_wh;
     }
   }
-  return true;
+  return !useCloud;
 }
 
 const LINK_MODES = new Set(["relaying", "down", "off", "unknown"]);

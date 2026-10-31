@@ -83,6 +83,7 @@ export interface Live {
   export_w: number | null;
   import_w: number | null;
   updated_at: string;
+  source?: "stick" | "waaree";
 }
 
 export function defaultLive(): Live {
