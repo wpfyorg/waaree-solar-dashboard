@@ -8,6 +8,8 @@ Self-hosted **WAAREE PV Hub / FoxESS solar dashboard** with live generation,
 weather forecasts, history, power-cut detection and PWA support. Runs on
 Cloudflare Workers.
 
+[![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/wpfyorg/waaree-solar-dashboard)
+
 See live production, today's curve, weather-aware forecasts, historical output,
 system events, and plant details in one fast page. It also installs as a PWA,
 so it works well as a home-screen dashboard on a phone.

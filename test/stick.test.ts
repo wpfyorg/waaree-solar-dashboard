@@ -9,6 +9,7 @@ import {
   localDate,
   localHHMM,
   mergeRecords,
+  missingMorningWh,
   overlayStick,
   parseLink,
   parseRecord,
@@ -97,6 +98,31 @@ describe("dayProducedWh", () => {
   it("does not integrate across a long silence", () => {
     const d = [rec(0, 1000), rec(300, 1000), rec(5 * 3600, 1000)].map((r) => ({ ...r, life_wh: 0 }));
     expect(dayProducedWh(d)).toBeCloseTo(1000 * (300 / 3600), 3);
+  });
+  it("rejects an implausible lifetime jump on a late backlog record", () => {
+    const d = morning();
+    let integ = 0;
+    for (let i = 1; i < d.length; i++) {
+      integ += ((d[i]!.ac_w + d[i - 1]!.ac_w) / 2) * ((d[i]!.t - d[i - 1]!.t) / 3600);
+    }
+    const last = d[d.length - 1]!;
+    d.push({ ...last, t: last.t + 5060, ac_w: 0, life_wh: last.life_wh + 166_800, state: 3 });
+    expect(dayProducedWh(d)).toBeCloseTo(integ, 3);
+  });
+});
+
+describe("morning counter recovery", () => {
+  const e = env(new FakeKV(), { INVERTER_KW: "3.3" });
+  const previous = [rec(-5 * 3600, 0, 934_900)]; // yesterday, 19:00
+  const today = [rec(11 * 3600 + 32 * 60, 3048, 944_000), rec(11 * 3600 + 37 * 60, 1130, 944_100)];
+  it("recovers the counter difference before the first sample", () => {
+    expect(missingMorningWh(e, today, previous, 330)).toBe(9100);
+  });
+  it("rejects missing, daytime, or physically impossible baselines", () => {
+    expect(missingMorningWh(e, today, [], 330)).toBe(0);
+    expect(missingMorningWh(e, today, [rec(-12 * 3600, 0, 934_900)], 330)).toBe(0);
+    expect(missingMorningWh(e, today, [rec(-5 * 3600, 0, 900_000)], 330)).toBe(0);
+    expect(missingMorningWh(e, [today[0]!, { ...today[1]!, life_wh: 1_000_000 }], previous, 330)).toBe(0);
   });
 });
 
@@ -206,6 +232,15 @@ describe("overlayStick", () => {
       best_day: null,
       days: Array.from({ length: 31 }, (_, i) => ({ day: i + 1, produced_wh: null, not_installed: false })),
     };
+    st.year = {
+      year: 2026,
+      since_install_wh: 900_000,
+      months: Array.from({ length: 12 }, (_, i) => ({
+        month: i + 1,
+        produced_wh: i === 9 ? 191_700 : 0,
+        not_installed: false,
+      })),
+    };
     expect(await overlayStick(e, st, nowSec)).toBe(true);
     expect(st.status).toBe("ok");
     expect(st.has_meter).toBe(false);
@@ -222,6 +257,7 @@ describe("overlayStick", () => {
     expect(st.month.days[6]!.produced_wh).toBe(st.yesterday.produced_wh); // Oct 7
     expect(st.month.total_wh).toBe(st.today.produced_wh + st.yesterday.produced_wh);
     expect(st.month.best_day!.day).toBe(8);
+    expect(st.year.months[9]!.produced_wh).toBe(st.month.total_wh);
   });
 
   it("wins over a newer WAAREE poll with output while fresh", async () => {
@@ -233,6 +269,7 @@ describe("overlayStick", () => {
     st.live.solar_w = 1500;
     expect(await overlayStick(e, st, nowSec)).toBe(true);
     expect(st.live.solar_w).toBe(2000);
+    expect(st.live.source).toBe("stick");
     expect(st.today.series.length).toBeGreaterThan(50);
   });
 
@@ -246,6 +283,16 @@ describe("overlayStick", () => {
     expect(await overlayStick(e, st, nowSec + 3 * 3600)).toBe(false);
     expect(st.live.solar_w).toBe(1500);
     expect(st.today.series).toHaveLength(0);
+  });
+
+  it("accepts zero from a successful cloud poll when local data is stale", async () => {
+    const kv = new FakeKV();
+    const e = env(kv);
+    await handleIngest(new Request("https://x", { method: "POST", headers: { Authorization: "Bearer sekrit" }, body: JSON.stringify({ records: morning() }) }), e);
+    const st = unconfiguredState("2026-10-08T09:00:00Z");
+    st.live.source = "waaree";
+    expect(await overlayStick(e, st, nowSec + 3 * 3600, true)).toBe(false);
+    expect(st.live).toMatchObject({ solar_w: 0, source: "waaree" });
   });
 
   it("takes over from a newer WAAREE poll that only got zeros", async () => {
@@ -277,7 +324,7 @@ describe("overlayStick", () => {
     expect(await overlayStick(e, st, nowSec)).toBe(true);
     expect(st.month.days[4]!.produced_wh).toBeGreaterThan(3000); // Oct 5, from the stick
     expect(st.month.days[3]!.produced_wh).toBe(1100);
-    expect(st.month.days[5]!.produced_wh).toBe(0); // Oct 6: no stick data, stays 0
+    expect(st.month.days[5]!.produced_wh).toBeNull(); // Oct 6: no confirmed total
     expect(st.month.total_wh).toBe(1100 + st.month.days[4]!.produced_wh! + st.month.days[7]!.produced_wh!);
   });
 
@@ -309,5 +356,13 @@ describe("fillMonthDays", () => {
     expect(m.days.map((d) => d.produced_wh)).toEqual([3000, 5000, 100]);
     expect(m.total_wh).toBe(8100);
     expect(m.best_day).toEqual({ day: 2, produced_wh: 5000 });
+  });
+  it("replaces a cloud value when a complete local day is available", () => {
+    const m = { year: 2026, month: 10, total_wh: 3000, best_day: { day: 1, produced_wh: 3000 }, days: [{ day: 1, produced_wh: 3000, not_installed: false }] };
+    expect(fillMonthDays(m, new Map([[1, 5000]]), true)).toBe(true);
+    expect(m.total_wh).toBe(5000);
+    expect(m.best_day?.produced_wh).toBe(5000);
+    expect(fillMonthDays(m, new Map([[1, 0]]), true)).toBe(true);
+    expect(m.total_wh).toBe(0);
   });
 });

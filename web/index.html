@@ -41,14 +41,13 @@
   --cal-lo: #DDF1E4; --cal-hi: #2E9E5B; --cal-text: var(--ink);
   --cloud: rgba(110, 135, 165, 0.12); --cloud-heavy: rgba(84, 104, 130, 0.15); --sun-glow: rgba(255, 190, 70, 0.34); --sun-core: rgba(255, 206, 110, 0.55); --moon-glow: rgba(120, 150, 210, 0.16); --sun: #C98A0B; --rain: rgba(47, 111, 168, 0.42); --star: rgba(21, 36, 59, 0.3); --flash: rgba(255, 255, 255, 0.85);
   --focus: var(--ink);
-  --gap: 64px;
-  --rail: 240px;
+  --gap: 52px;
+  --rail: 198px;
   --fs-plant: 24px; --fs-live: 96px; --fs-live-unit: 38px;
   --fs-head: 20px; --fs-ledger: 32px; --fs-body: 15px; --fs-small: 13px;
-  --hero-h: 460px;
 }
-@media (max-width: 1099px) { :root { --fs-plant: 20px; --gap: 48px; --rail: 0; --hero-h: 480px; } }
-@media (max-width: 480px) { :root { --fs-live: 64px; --fs-live-unit: 26px; --gap: 40px; --hero-h: 460px; } }
+@media (max-width: 1099px) { :root { --fs-plant: 20px; --gap: 40px; --fs-live: clamp(64px, 8.5vw, 90px); --fs-live-unit: 28px; } }
+@media (max-width: 480px) { :root { --fs-live: clamp(48px, 15vw, 66px); --fs-live-unit: 22px; --gap: 32px; } }
 /* `data-theme` (set on <html> by a `?theme=light|dark` query param, see the
    script below) forces a theme regardless of the OS preference — used for
    deterministic design-comparison screenshots on a machine whose OS theme
@@ -88,6 +87,7 @@
 html, body { margin: 0; padding: 0; max-width: 100%; overflow-x: hidden; }
 body { font: 400 var(--fs-body)/1.45 var(--font); background: var(--sky); color: var(--ink); }
 .num { font-variant-numeric: tabular-nums; }
+::selection { background: var(--cal-lo); color: var(--ink); }
 :focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; border-radius: 4px; }
 .wrap { max-width: 1120px; margin: 0 auto; padding: 0 24px 56px; }
 @media (max-width: 480px) { .wrap { padding: 0 16px 40px; } }
@@ -96,6 +96,7 @@ noscript { display: block; padding: 16px; color: var(--ink-soft); }
 
 /* header */
 header.app-header { display: flex; align-items: center; justify-content: space-between; padding: 28px 0 24px; gap: 12px; flex-wrap: wrap; }
+@media (max-width: 600px) { header.app-header { padding: 18px 0 16px; } }
 .app-brand { display: flex; align-items: center; gap: 12px; min-width: 0; }
 .app-brand img { width: 38px; height: 38px; border-radius: 9px; flex: none; }
 header.app-header h1 { font-size: var(--fs-plant); line-height: 1.2; font-weight: 600; margin: 0; }
@@ -127,20 +128,20 @@ button:active:not(:disabled) { transform: scale(0.97); }
 /* hero: a header row (today's total, then "right now" and the forecast
    stacked 50/50, then the weather on the far side), an optional note about
    missing output, and the chart across the full width below. */
-.hero { background: var(--paper); border-radius: 28px; position: relative; overflow: hidden; isolation: isolate; }
-.hero-inner { position: relative; z-index: 1; display: flex; flex-direction: column; gap: 24px; padding: 32px 40px 28px; }
+.hero { background: var(--paper); border: 1px solid var(--mist); border-radius: 24px; position: relative; overflow: hidden; isolation: isolate; }
+.hero-inner { position: relative; z-index: 1; display: flex; flex-direction: column; gap: 24px; padding: 30px 36px 18px; }
 @media (max-width: 1099px) { .hero-inner { padding: 28px 32px 24px; gap: 20px; } }
 @media (max-width: 600px) { .hero-inner { padding: 22px 20px 20px; gap: 18px; } }
-@media (max-width: 480px) { .hero-inner { padding: 20px 16px 18px; } }
+@media (max-width: 480px) { .hero { border-radius: 18px; } .hero-inner { padding: 19px 15px 10px; } }
 .hero-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 24px; }
 .hero-figures { display: flex; align-items: stretch; gap: 36px; min-width: 0; }
 .hero-total .num { font-size: var(--fs-live); font-weight: 600; letter-spacing: -0.03em; line-height: 0.92; }
 .hero-total .unit { font-size: var(--fs-live-unit); font-weight: 500; color: var(--ink-soft); margin-left: 8px; letter-spacing: -0.01em; }
-.hero-total .l { color: var(--ink-soft); font-size: var(--fs-body); margin-top: 10px; }
+.hero-total .l { color: var(--ink); font-size: var(--fs-body); font-weight: 500; margin-top: 9px; }
 .hero-total .vs { color: var(--ink-soft); font-size: var(--fs-small); margin-top: 2px; }
 /* Two equal rows beside the total, split by a hairline. */
 .hero-stack { display: grid; grid-template-rows: 1fr 1fr; min-width: 170px; padding-left: 28px; border-left: 1px solid var(--mist); }
-.hero-stack .row { display: flex; flex-direction: column; justify-content: center; }
+.hero-stack .row { display: flex; flex-direction: column; justify-content: center; padding-block: 8px; }
 .hero-stack .row + .row { border-top: 1px solid var(--mist); }
 .hero-stack .v { font-size: 28px; font-weight: 600; letter-spacing: -0.02em; line-height: 1.1; }
 .hero-stack .v .unit { font-size: 16px; font-weight: 500; color: var(--ink-soft); margin-left: 4px; }
@@ -162,14 +163,16 @@ button:active:not(:disabled) { transform: scale(0.97); }
    total as two 50/50 columns, weather stays top-right. */
 @media (max-width: 1099px) { .wx-hours { display: none; } }
 @media (max-width: 600px) {
-  .hero-head { flex-wrap: wrap; row-gap: 18px; }
+  .hero-head { flex-wrap: wrap; gap: 15px 8px; }
   .hero-figures { display: contents; }
   .hero-total { order: 1; flex: 1 1 0; min-width: 0; }
   .hero-weather { order: 2; }
-  .hero-stack { order: 3; flex: 1 1 100%; grid-template-rows: none; grid-template-columns: 1fr 1fr; padding: 14px 0 0; border-left: 0; border-top: 1px solid var(--mist); }
+  .hero-stack { order: 3; flex: 1 1 100%; grid-template-rows: none; grid-template-columns: 1fr 1fr; padding: 10px 0 0; border-left: 0; border-top: 1px solid var(--mist); min-width: 0; }
+  .hero-stack .row { padding-block: 0; }
   .hero-stack .row + .row { border-top: 0; border-left: 1px solid var(--mist); padding-left: 16px; }
   .hero-stack .v { font-size: 22px; }
-  .wx-now svg { width: 34px; height: 34px; }
+  .wx-now { gap: 6px; }
+  .wx-now svg { width: 28px; height: 28px; }
   .wx-now .temp { font-size: 22px; }
 }
 /* Why the panels aren't making anything, when it isn't just the weather.
@@ -190,22 +193,30 @@ button:active:not(:disabled) { transform: scale(0.97); }
 .hero-sentences .s-plum { color: var(--plum); }
 /* The chart, full width. The arc is absolutely positioned inside, so this
    box carries the height; its bottom PAD_B holds the sunrise/now/sunset row. */
-.hero-right { position: relative; min-width: 0; height: 330px; }
-@media (max-width: 1099px) { .hero-right { height: 280px; } }
-@media (max-width: 480px) { .hero-right { height: 240px; } }
-/* Per-hour legend, top-left of the chart. */
-.chart-legend { position: absolute; left: 0; top: 0; display: none; gap: 14px; font-size: var(--fs-small); color: var(--ink-soft); }
-.chart-legend span { display: inline-flex; align-items: center; gap: 6px; }
-.chart-legend i { display: inline-block; width: 10px; height: 10px; border-radius: 2px; }
-.chart-legend .made { background: var(--leaf); }
-.chart-legend .fc { border: 1.5px dashed var(--leaf); }
-.chart-legend .clear { background: var(--mist); }
-.hero.hourly .chart-legend { display: flex; }
-@media (max-width: 600px) { .hero.hourly .chart-legend { top: 34px; } }
-/* Curve / per-hour switch, top-right of the chart. */
-.view-toggle { position: absolute; right: 0; top: -4px; z-index: 5; display: inline-flex; padding: 2px; border-radius: 999px; background: var(--sky); border: 1px solid var(--mist); }
-.view-toggle button { height: 26px; padding: 0 12px; border-radius: 999px; border: 0; background: transparent; color: var(--ink-soft); font: 500 12px/1 var(--font); cursor: pointer; }
-.view-toggle button[aria-pressed="true"] { background: var(--paper); color: var(--ink); box-shadow: 0 1px 2px rgba(14, 23, 38, 0.12); }
+.hero-right { position: relative; min-width: 0; height: 290px; }
+@media (max-width: 1099px) { .hero-right { height: 255px; } }
+@media (max-width: 480px) { .hero-right { height: 216px; } }
+.chart-toolbar { display: flex; align-items: center; flex-wrap: wrap; justify-content: space-between; gap: 8px 16px; margin-bottom: 10px; }
+.chart-legend { display: flex; flex-wrap: wrap; gap: 4px 16px; font-size: var(--fs-small); color: var(--ink-soft); }
+.chart-legend > span:not([hidden]) { display: inline-flex; align-items: center; gap: 6px; }
+.chart-legend i { display: inline-block; width: 14px; border-top: 2px solid var(--leaf-deep); }
+.chart-legend .fc { border-top-style: dashed; }
+.chart-legend .clear, .chart-legend .prior { border-top: 2px dotted var(--ink-soft); }
+.hero.hourly .chart-legend .made, .hero.hourly .chart-legend .fc, .hero.hourly .chart-legend .clear { width: 10px; height: 10px; border-radius: 2px; }
+.hero.hourly .chart-legend .made { background: var(--leaf); }
+.hero.hourly .chart-legend .fc { border: 1.5px dashed var(--leaf-deep); }
+.hero.hourly .chart-legend .clear { border: 1px solid var(--ghost); background: var(--mist); }
+.view-toggle { margin-left: auto; display: inline-flex; padding: 4px; border-radius: 999px; background: var(--sky); border: 1px solid var(--mist); }
+.view-toggle button { min-height: 34px; padding: 0 12px; border-radius: 999px; border: 0; background: transparent; color: var(--ink-soft); font: 500 var(--fs-small)/1 var(--font); cursor: pointer; white-space: nowrap; }
+.view-toggle button:hover { color: var(--ink); }
+.view-toggle button[aria-pressed="true"] { background: var(--paper); color: var(--ink); box-shadow: 0 1px 2px rgba(14, 23, 38, 0.12); font-weight: 600; }
+@media (max-width: 600px) {
+  .chart-toolbar { flex-direction: column-reverse; align-items: stretch; }
+  .view-toggle { margin-left: 0; align-self: flex-end; }
+  .view-toggle button { min-height: 40px; }
+}
+.arc-grid line { stroke: var(--mist); stroke-dasharray: 2 4; }
+.arc-grid text { fill: var(--ink-soft); font-size: 11px; font-variant-numeric: tabular-nums; }
 .arc-wrap { position: absolute; inset: 0; }
 .arc-wrap svg { width: 100%; height: 100%; display: block; overflow: visible; }
 /* `top` is set inline by drawArc(), as a percentage matching the SVG's
@@ -223,9 +234,6 @@ button:active:not(:disabled) { transform: scale(0.97); }
 .hero.stale .arc-wrap { opacity: 0.55; }
 .hero.stale .now-glow { display: none; }
 .arc-tooltip { position: absolute; background: var(--paper); border: 1px solid var(--mist); border-radius: 8px; padding: 8px 10px; font-size: var(--fs-small); pointer-events: none; display: none; white-space: nowrap; z-index: 5; }
-.ghost-label { font-size: 12px; fill: var(--ghost); font-weight: 500; }
-.clear-label { font-size: 12px; fill: var(--ink-soft); font-weight: 500; }
-.fc-label { font-size: 12px; fill: var(--leaf); font-weight: 500; opacity: 0.85; }
 .hour-clear { fill: var(--mist); opacity: 0.45; }
 .hour-fc { fill: none; stroke: var(--leaf); stroke-width: 1.5; stroke-dasharray: 3 3; opacity: 0.8; }
 .hour-actual { fill: var(--leaf); }
@@ -300,8 +308,11 @@ button:active:not(:disabled) { transform: scale(0.97); }
 /* rail sections */
 .section-row { display: grid; grid-template-columns: var(--rail) 1fr; gap: 24px; margin-top: var(--gap); align-items: start; }
 @media (max-width: 1099px) { .section-row { display: block; margin-top: var(--gap); } }
-.section-head { font-size: var(--fs-head); font-weight: 600; margin: 0 0 4px; }
-@media (max-width: 1099px) { .section-head { margin-bottom: 16px; } }
+.section-head { font-size: var(--fs-head); font-weight: 600; letter-spacing: -0.02em; margin: 0 0 4px; }
+@media (max-width: 1099px) {
+  .section-head { margin-bottom: 10px; }
+  .section-row .section-note { margin-bottom: 12px; }
+}
 .section-note { font-size: var(--fs-body); color: var(--ink-soft); }
 
 /* today ledger */
@@ -321,10 +332,12 @@ button:active:not(:disabled) { transform: scale(0.97); }
    never wrap the stats below the chart the way flex + gap arithmetic could
    (a fixed-width chart plus its gap plus the stats' natural width came
    within ~10px of the row's available width, so flex-wrap kicked in). */
-.month-body, .year-body { display: grid; grid-template-columns: max-content 1fr; gap: 56px; align-items: start; }
+.month-body { display: grid; grid-template-columns: max-content 1fr; gap: 56px; align-items: start; }
+.year-body { display: grid; grid-template-columns: minmax(0, 1fr) 280px; gap: 56px; align-items: start; }
 @media (max-width: 1099px) { .month-body, .year-body { grid-template-columns: 1fr; } }
 .stats-col { display: flex; flex-direction: column; gap: 24px; padding-top: 8px; min-width: 0; }
 @media (max-width: 1099px) { .stats-col { padding-top: 20px; flex-direction: row; flex-wrap: wrap; gap: 24px 40px; } }
+@media (max-width: 600px) { .stats-col { display: grid; grid-template-columns: 1fr 1fr; gap: 18px 16px; } }
 .stat .figure { font-size: var(--fs-ledger); font-weight: 600; letter-spacing: -0.01em; }
 .stat .figure .unit { font-size: 17px; font-weight: 500; color: var(--ink-soft); margin-left: 4px; }
 .stat .label { font-size: var(--fs-body); color: var(--ink-soft); margin-top: 2px; }
@@ -333,9 +346,10 @@ button:active:not(:disabled) { transform: scale(0.97); }
 .weekdays { display: flex; gap: 8px; margin-bottom: 8px; }
 .weekdays span { width: 76px; font-size: var(--fs-small); color: var(--ink-soft); padding-left: 10px; }
 .cal-grid { display: grid; grid-template-columns: repeat(7, 76px); gap: 8px; }
-.cal-day { width: 76px; height: 64px; border-radius: 8px; display: flex; flex-direction: column; justify-content: space-between; padding: 8px 10px; font-size: var(--fs-small); color: var(--cal-text); position: relative; cursor: default; }
+.cal-day { width: 76px; height: 64px; border: 0; border-radius: 8px; display: flex; flex-direction: column; align-items: flex-start; justify-content: space-between; padding: 8px 10px; font: inherit; font-variant-numeric: tabular-nums; color: var(--cal-text); position: relative; cursor: default; }
 .cal-day .d { font-size: var(--fs-small); }
 .cal-day .v { font-size: 15px; font-weight: 600; }
+.cal-day .v .unit { display: block; font-size: 10px; }
 .cal-day.empty-mist { outline: 1px solid var(--mist); outline-offset: -0.5px; }
 .cal-day.today { outline: 2px solid var(--ink); outline-offset: -1px; }
 .cal-day.today .d { font-weight: 600; }
@@ -344,27 +358,27 @@ button:active:not(:disabled) { transform: scale(0.97); }
   .cal-grid { grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 6px; }
   .weekdays { gap: 6px; }
   .weekdays span { width: auto; flex: 1 1 0; padding-left: 4px; text-align: left; }
-  .cal-day { width: auto; height: auto; aspect-ratio: 1; padding: 6px 8px; }
+  .cal-day { width: auto; height: auto; min-height: 44px; padding: 6px 8px; }
 }
+@media (max-width: 480px) {
+  .cal-day { padding: 4px 5px; }
+  .cal-day .v { font-size: 12px; }
+}
+.cal-day.unknown { background: transparent; color: var(--ink-soft); }
 
-/* year strip */
-/* min-width: 0 overrides the grid item default of min-width: auto (=
-   min-content) — without it, a grid item can't shrink below its content's
-   intrinsic width even when the track is narrower, which is exactly what
-   overflowed the card's right edge at 375px (year-chart wanted ~365px
-   in a 343px track). */
-.year-chart { width: 100%; max-width: 580px; min-width: 0; }
-.year-bars { display: flex; align-items: flex-end; gap: 8px; height: 170px; position: relative; }
-.not-installed-note { position: absolute; left: 0; bottom: 8px; font-size: var(--fs-small); color: var(--ink-soft); white-space: nowrap; pointer-events: none; }
-@media (max-width: 480px) { .year-bars { height: 120px; } }
-.year-col { flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; align-items: center; justify-content: flex-end; height: 100%; gap: 6px; }
-.year-col .val { font-size: 13px; font-weight: 600; color: var(--ink); }
-.year-bar { width: 22px; max-width: 60%; background: var(--leaf); border-radius: 5px 5px 0 0; }
-.year-bar.dash { width: 14px; height: 2px; background: var(--mist-strong); border-radius: 1px; }
-.year-baseline { height: 1px; background: var(--mist); }
-.year-labels { display: flex; gap: 8px; padding-top: 8px; }
-.year-labels span { flex: 1 1 0; text-align: center; font-size: var(--fs-small); color: var(--ink-soft); }
-.year-labels span.current { color: var(--ink); font-weight: 600; }
+/* year production curve */
+.year-chart { width: 100%; max-width: 720px; min-width: 0; height: 240px; position: relative; }
+.year-chart svg { width: 100%; height: 100%; display: block; overflow: visible; }
+.year-chart .axis { font-size: 12px; fill: var(--ink-soft); }
+.year-chart .grid-line { stroke: var(--mist); stroke-width: 1; stroke-dasharray: 3 5; }
+.year-chart .baseline { stroke: var(--mist-strong); stroke-width: 1; }
+.year-chart .production-line { fill: none; stroke: var(--leaf); stroke-width: 3; stroke-linecap: round; stroke-linejoin: round; }
+.year-chart .production-fill { fill: url(#year-fill); }
+.year-month { cursor: pointer; }
+.year-hit { fill: transparent; }
+.year-point { fill: var(--paper); stroke: var(--leaf); stroke-width: 2; opacity: 0; pointer-events: none; transition: opacity 0.12s; }
+.year-month:hover .year-point, .year-month:focus .year-point, .year-month.viewing .year-point, .year-month.current .year-point { opacity: 1; }
+@media (max-width: 600px) { .year-chart { height: 210px; } }
 
 /* System: current state is a headline above the log, the table holds only
    the log, and fixed metadata recedes into a footer. */
@@ -433,10 +447,7 @@ button:active:not(:disabled) { transform: scale(0.97); }
 .cal-day[data-date] { cursor: pointer; transition: box-shadow 0.12s; }
 .cal-day[data-date]:hover { box-shadow: 0 0 0 2px var(--leaf-deep) inset; }
 .cal-day.selected { box-shadow: 0 0 0 2px var(--leaf-deep) inset; }
-.year-col[data-ym] { cursor: pointer; }
-.year-col[data-ym]:hover .year-bar { filter: brightness(1.12); }
-.year-col.viewing .year-bar { box-shadow: 0 0 0 2px var(--leaf-deep); }
-.year-labels span.viewing { color: var(--leaf-deep); font-weight: 600; }
+.cal-day[data-date]:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; z-index: 1; }
 
 /* day detail dialog */
 .day-dialog { border: none; padding: 0; background: transparent; color: var(--ink); max-width: none; max-height: none; width: min(760px, calc(100vw - 32px)); overflow: visible; }
@@ -500,18 +511,18 @@ button:active:not(:disabled) { transform: scale(0.97); }
 
   <div id="app-body">
     <main id="main-content" style="display:none">
-      <section class="hero" id="hero" aria-label="Today's sun">
+      <section class="hero" id="hero" aria-label="Today's solar production">
         <div class="sky-fx" id="sky-fx" aria-hidden="true"></div>
         <div class="hero-inner">
           <div class="hero-head">
             <div class="hero-figures" id="hero-live-wrap">
               <div class="hero-total">
                 <div><span class="num" id="v-total">–</span></div>
-                <div class="l" id="hero-total-label">so far today</div>
+                <div class="l" id="hero-total-label">generated so far today</div>
                 <div class="vs" id="hero-sub-yesterday"></div>
               </div>
               <div class="hero-stack">
-                <div class="row"><div class="v" id="v-solar">–</div><div class="l" id="hero-sub-mode">right now</div></div>
+                <div class="row"><div class="v" id="v-solar">–</div><div class="l" id="hero-sub-mode">power right now</div></div>
                 <div class="row"><div class="v" id="v-forecast">–</div><div class="l" id="hero-fc-label">expected by sunset</div></div>
               </div>
             </div>
@@ -519,40 +530,49 @@ button:active:not(:disabled) { transform: scale(0.97); }
             <div class="hero-weather" id="hero-weather" hidden></div>
           </div>
           <div class="hero-note" id="hero-note" role="status"></div>
-          <div class="hero-right">
-            <div class="chart-legend" aria-hidden="true"><span><i class="made"></i>made</span><span><i class="fc"></i>forecast</span><span><i class="clear"></i>clear sky</span></div>
-            <div class="view-toggle" id="view-toggle" role="group" aria-label="Chart view" style="display:none">
-              <button type="button" data-view="curve" aria-pressed="true">Power</button>
-              <button type="button" data-view="hourly" aria-pressed="false">By hour</button>
+          <div>
+            <div class="chart-toolbar">
+              <div class="chart-legend" aria-label="Chart legend">
+                <span><i class="made"></i><span id="legend-generated">generated</span></span>
+                <span id="legend-forecast" hidden><i class="fc"></i>forecast</span>
+                <span id="legend-clear" hidden><i class="clear"></i>clear sky</span>
+                <span id="legend-estimate" hidden><i class="fc"></i><span id="legend-estimate-label">estimated morning output</span></span>
+                <span id="legend-yesterday" hidden><i class="prior"></i>yesterday</span>
+              </div>
+              <div class="view-toggle" id="view-toggle" role="group" aria-label="Chart view" style="display:none">
+                <button type="button" data-view="curve" aria-pressed="true">Power (kW)</button>
+                <button type="button" data-view="hourly" aria-pressed="false">Hourly (kWh)</button>
+              </div>
             </div>
-            <div class="arc-wrap" id="arc-wrap">
-              <svg id="arc-svg" viewBox="0 0 1000 400" role="img" tabindex="0" aria-label="Today's output from sunrise to sunset, with the weather forecast and a clear-sky day for comparison">
-                <defs>
-                  <linearGradient id="arc-fill" x1="0" y1="0" x2="0" y2="1">
-                    <stop offset="0%" stop-color="var(--leaf)" stop-opacity="0.44"/>
-                    <stop offset="100%" stop-color="var(--leaf)" stop-opacity="0.02"/>
-                  </linearGradient>
-                </defs>
-                <line id="horizon-line" x1="0" y1="340" x2="1000" y2="340" stroke="var(--mist)" stroke-width="1.5"/>
-                <g id="outage-bands"></g>
-                <g id="hour-bars"></g>
-                <path id="clear-path" fill="none" stroke="var(--mist-strong)" stroke-width="2" stroke-linecap="round" stroke-dasharray="1 6"></path>
-                <text id="clear-label" class="clear-label" x="0" y="0" text-anchor="middle">clear sky</text>
-                <path id="ghost-path" fill="none" stroke="var(--ghost)" stroke-width="2.5" stroke-linecap="round" stroke-dasharray="2 9"></path>
-                <text id="ghost-label" class="ghost-label" x="0" y="0" text-anchor="middle">yesterday</text>
-                <path id="fc-path" fill="none" stroke="var(--leaf)" stroke-width="2" stroke-linecap="round" stroke-dasharray="6 6" stroke-opacity="0.7"></path>
-                <text id="fc-label" class="fc-label" x="0" y="0" text-anchor="middle">forecast</text>
-                <path id="arc-fill-path" fill="url(#arc-fill)" stroke="none"></path>
-                <path id="arc-line-path" fill="none" stroke="var(--leaf)" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"></path>
-                <circle id="now-glow" class="now-glow" r="10" fill="var(--leaf)" opacity="0.5"></circle>
-                <circle id="now-dot" r="7" fill="var(--leaf)" stroke="var(--paper)" stroke-width="2.5"></circle>
-              </svg>
-              <div class="arc-tooltip" id="arc-tooltip"></div>
-            </div>
-            <div class="sun-row">
-              <div class="stack sunrise"><span class="t" id="sunrise-label">–</span><span class="w">sunrise</span></div>
-              <div class="stack now" id="now-label-wrap"><span class="t" id="now-label">–</span><span class="w">now</span></div>
-              <div class="stack sunset"><span class="t" id="sunset-label">–</span><span class="w" id="sunset-sub">sunset</span></div>
+            <div class="hero-right">
+              <div class="arc-wrap" id="arc-wrap">
+                <svg id="arc-svg" viewBox="0 0 1000 400" role="img" aria-label="Solar power from sunrise to sunset, in kilowatts">
+                  <defs>
+                    <linearGradient id="arc-fill" x1="0" y1="0" x2="0" y2="1">
+                      <stop offset="0%" stop-color="var(--leaf)" stop-opacity="0.44"/>
+                      <stop offset="100%" stop-color="var(--leaf)" stop-opacity="0.02"/>
+                    </linearGradient>
+                  </defs>
+                  <g class="arc-grid" id="arc-grid" aria-hidden="true"></g>
+                  <line id="horizon-line" x1="0" y1="340" x2="1000" y2="340" stroke="var(--mist)" stroke-width="1.5"/>
+                  <g id="outage-bands"></g>
+                  <g id="hour-bars"></g>
+                  <path id="clear-path" fill="none" stroke="var(--ink-soft)" stroke-opacity="0.75" stroke-width="2" stroke-linecap="round" stroke-dasharray="1 6"></path>
+                  <path id="ghost-path" fill="none" stroke="var(--ink-soft)" stroke-opacity="0.75" stroke-width="2.5" stroke-linecap="round" stroke-dasharray="2 9"></path>
+                  <path id="fc-path" fill="none" stroke="var(--leaf-deep)" stroke-width="2" stroke-linecap="round" stroke-dasharray="6 6" stroke-opacity="0.75"></path>
+                  <path id="estimate-path" fill="none" stroke="var(--leaf-deep)" stroke-width="2.5" stroke-dasharray="7 5" stroke-opacity="0.8"></path>
+                  <path id="arc-fill-path" fill="url(#arc-fill)" stroke="none"></path>
+                  <path id="arc-line-path" fill="none" stroke="var(--leaf-deep)" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"></path>
+                  <circle id="now-glow" class="now-glow" r="10" fill="var(--leaf)" opacity="0.5"></circle>
+                  <circle id="now-dot" r="7" fill="var(--leaf)" stroke="var(--paper)" stroke-width="2.5"></circle>
+                </svg>
+                <div class="arc-tooltip" id="arc-tooltip"></div>
+              </div>
+              <div class="sun-row">
+                <div class="stack sunrise"><span class="t" id="sunrise-label">–</span><span class="w">sunrise</span></div>
+                <div class="stack now" id="now-label-wrap"><span class="t" id="now-label">–</span><span class="w">now</span></div>
+                <div class="stack sunset"><span class="t" id="sunset-label">–</span><span class="w" id="sunset-sub">sunset</span></div>
+              </div>
             </div>
           </div>
         </div>
@@ -586,9 +606,7 @@ button:active:not(:disabled) { transform: scale(0.97); }
         <h2 class="section-head" id="year-head">2026</h2>
         <div class="year-body">
           <div class="year-chart">
-            <div class="year-bars" id="year-bars"></div>
-            <div class="year-baseline"></div>
-            <div class="year-labels" id="year-labels"></div>
+            <svg id="year-svg" role="img" aria-label="Monthly solar energy produced this year. Choose a month to see its daily output."></svg>
           </div>
           <div class="stats-col" id="year-stats"></div>
         </div>
@@ -746,19 +764,19 @@ function render() {
   const ageSec = (Date.now() - new Date(state.live.updated_at).getTime()) / 1000;
   // The worker polls every 5 minutes, so figures up to ~5.5 min old are
   // normal. Only call them stale once a whole poll has been missed.
-  const isStale = state.status === 'stale' || (state.status === 'ok' && ageSec > STALE_SEC);
+  const isStale = state.status === 'stale' || (state.status === 'ok' && ageSec > (state.live.source === 'stick' ? 16 * 60 : STALE_SEC));
 
   if (state.status === 'auth_failed') $('banner-auth').classList.add('show');
   else if (state.status === 'api_error') { $('api-msg').textContent = "WAAREE isn't responding right now. We'll keep trying."; $('banner-api').classList.add('show'); }
   else if (isStale) {
     $('banner-stale').classList.add('show');
     const t = new Date(state.live.updated_at).toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit', hour12: true }).toLowerCase();
-    $('stale-msg').textContent = `Couldn't get new figures from WAAREE since ${t}. The dashboard keeps trying every 5 minutes.`;
+    $('stale-msg').textContent = `Couldn't get new inverter figures since ${t}. The dashboard keeps trying every 5 minutes.`;
   }
 
   const dotEl = $('status-dot'), textEl = $('status-text');
   if (isStale) { dotEl.className = 'dot hollow'; textEl.textContent = `Last updated ${relTime(ageSec)}`; }
-  else { dotEl.className = 'dot live'; textEl.textContent = `Live, updated ${relTime(ageSec)}`; }
+  else { dotEl.className = 'dot live'; textEl.textContent = `Live${state.live.source === 'stick' ? ' · local' : state.live.source === 'waaree' ? ' · WAAREE' : ''}, updated ${relTime(ageSec)}`; }
 
   $('hero').classList.toggle('stale', isStale);
 
@@ -777,6 +795,11 @@ function render() {
 const STALE_SEC = 11 * 60;
 let diag = null; // why the panels aren't producing, when it isn't the weather
 
+function localLive() {
+  const age = (Date.now() - Date.parse(state.live.updated_at)) / 1000;
+  return state.live.source === 'stick' && Number.isFinite(age) && age >= -60 && age <= 16 * 60;
+}
+
 // ---- outages and the system log ----
 // The worker keeps a log (state.events, newest first) of power cuts,
 // inverter drop-outs and WAAREE alarms; see src/events.ts for how cuts are
@@ -792,16 +815,16 @@ function diagnose(isNight, isStale) {
   if (isNight || isStale) return null;
   const d = (state.devices || [])[0];
   const alarms = (state.events || []).filter(e => e.kind === 'alarm' && e.date === todayIso());
-  if (d && d.status === 2) {
+  if (d && d.status === 2 && !localLive()) {
     return { kind: 'fault', title: 'The inverter is reporting a fault.',
       detail: alarms.length && alarms[0].detail ? `WAAREE says: ${alarms[0].detail}.` : "Check the inverter's display for an error code." };
   }
   const cur = todayOutages().find(sp => sp.ongoing);
   if (!cur) return null;
   const since = to12h(hmOf(cur.from));
-  if (cur.kind === 'no_data' || (d && d.status === 3)) {
+  if (cur.kind === 'no_data' || (d && d.status === 3 && !localLive())) {
     return { kind: 'offline', title: `No word from the inverter since ${since}.`,
-      detail: 'WAAREE itself is answering, so the problem is at home. The inverter may have lost power, or its Wi-Fi may be down.' };
+      detail: 'No inverter readings arrived. The inverter, gateway or network connection may be unavailable.' };
   }
   const alarm = alarms.find(a => hhmmToMin(a.from) >= cur.from - 30);
   if (alarm && alarm.detail) return { kind: 'fault', title: `Stopped at ${since}, with an alarm.`, detail: `WAAREE says: ${alarm.detail}.` };
@@ -1028,14 +1051,15 @@ function renderHero(isNight) {
     // The headline is what today has made; beside it, what's happening now
     // and where the day is heading.
     $('v-total').innerHTML = html(fmtEnergy(madeWh));
-    $('hero-total-label').textContent = isNight ? 'made today' : 'so far today';
+    $('hero-total-label').textContent = isNight ? 'generated today' : 'generated so far today';
     setLiveFigure(isNight ? 0 : l.solar_w);
-    $('hero-sub-mode').textContent = isNight ? `back at ${to12h(state.sun.sunrise)}` : 'right now';
+    $('hero-sub-mode').textContent = isNight ? `back at ${to12h(state.sun.sunrise)}` : 'power right now';
     // vs_yesterday_wh compares against yesterday up to this same time of day.
     const vy = state.today.vs_yesterday_wh;
     const byNow = isNight ? '' : ' by now';
     $('hero-sub-yesterday').textContent = vy == null ? '' : Math.abs(vy) < 50 ? `about the same as yesterday${byNow}` :
       `${fmtIN(1).format(Math.abs(vy) / 1000)} kWh ${vy >= 0 ? 'more' : 'less'} than yesterday${byNow}`;
+    if (state.today.estimated_morning_wh) $('hero-sub-yesterday').textContent = `Includes ~${fmtIN(1).format(state.today.estimated_morning_wh / 1000)} kWh from the inverter counter; morning line is illustrative`;
     const tm = forecastTomorrow();
     if (fc && !isNight && nowMin >= hhmmToMin(state.sun.sunrise)) {
       $('v-forecast').innerHTML = html(fmtEnergy(madeWh + forecastRemainingWh(fc, nowMin)));
@@ -1120,16 +1144,33 @@ function syncArcViewbox() {
   if (state) drawArc(lastIsNight);
 }
 
-// kWh made in each clock hour, from the 5-minute power samples.
-function hourlyActualWh(series) {
-  const out = {};
+// Allocate the resolved daily yield using the recorded power profile.
+function hourlyActualWh(series, startMin, dailyWh) {
+  const out = [];
+  let sampledWh = 0;
   for (let i = 0; i < series.length; i++) {
     const [t, kw] = series[i];
     const dt = i > 0 && t > series[i - 1][0] ? Math.min(15, t - series[i - 1][0]) : 5;
-    const h = Math.floor(t / 60);
-    out[h] = (out[h] || 0) + kw * 1000 * dt / 60;
+    for (let start = Math.max(startMin, t - dt); start < t;) {
+      const hour = Math.floor(start / 60);
+      const end = Math.min(t, (hour + 1) * 60);
+      const wh = Math.max(0, kw) * 1000 * (end - start) / 60;
+      out[hour] = (out[hour] ?? 0) + wh;
+      sampledWh += wh;
+      start = end;
+    }
   }
-  return out;
+  return sampledWh > 0 ? out.map(wh => wh * dailyWh / sampledWh) : out;
+}
+
+// Three straight segments are an illustration of the energy between the
+// counters, not observations. Its area equals the estimated energy.
+function illustrativeMorning(sunrise, first, wh, capKw) {
+  if (!first || !wh || first[0] <= sunrise) return [];
+  const hours = (first[0] - sunrise) / 60;
+  const mid = 2 * (wh / 1000) / hours - first[1] / 2;
+  if (mid < 0 || mid > capKw) return [];
+  return [[sunrise, 0], [(sunrise + first[0]) / 2, mid], first];
 }
 
 function drawArc(isNight) {
@@ -1137,14 +1178,23 @@ function drawArc(isNight) {
   const fc = forecastToday();
   const hourly = chartView === 'hourly' && !!fc;
   $('hero').classList.toggle('hourly', hourly);
-  // Room at the top for the view switch (and, on phones, the legend below it).
-  const PAD_B = Math.max(56, ARC_H * 0.18), PAD_T = hourly && ARC_W < 560 ? 60 : fc ? 34 : Math.max(16, ARC_H * 0.05);
+  const PAD_B = Math.max(56, ARC_H * 0.18), PAD_T = 18;
   const W = ARC_W, H = ARC_H;
   const sunriseMin = hhmmToMin(state.sun.sunrise), sunsetMin = hhmmToMin(state.sun.sunset);
   const span = Math.max(1, sunsetMin - sunriseMin);
   const capKw = (state.plant.capacity_w || 3500) / 1000;
   const x = (min) => ((min - sunriseMin) / span) * W;
   const y = (kw) => (H - PAD_B) - (Math.max(0, Math.min(kw, capKw)) / capKw) * (H - PAD_B - PAD_T);
+  const units = hourly ? 'kWh' : 'kW';
+  const grid = $('arc-grid');
+  const gridHtml = [capKw, capKw / 2].map((value, i) =>
+    `<line x2="${W}" y1="${y(value)}" y2="${y(value)}"/><text x="${W - 2}" y="${y(value) - 5}" text-anchor="end">${Number(value.toFixed(2))}${i === 0 ? ' ' + units : ''}</text>`
+  ).join('');
+  if (grid.__html !== gridHtml) { grid.__html = gridHtml; grid.innerHTML = gridHtml; }
+  $('arc-svg').setAttribute('aria-label', hourly
+    ? 'Estimated hourly solar generation, in kilowatt hours'
+    : 'Solar power from sunrise to sunset, in kilowatts');
+  $('legend-generated').textContent = hourly ? 'generated (est.)' : 'generated';
   $('horizon-line').setAttribute('y1', H - PAD_B); $('horizon-line').setAttribute('y2', H - PAD_B);
   $('horizon-line').setAttribute('x2', W);
   // sun-row sits right under the horizon, wherever that lands — a single
@@ -1174,24 +1224,19 @@ function drawArc(isNight) {
     : series.filter(p => p[0] >= sunriseMin && p[0] <= Math.min(nowMin, sunsetMin));
   const pathPts = todayPts.map(p => [x(p[0]), y(p[1])]);
 
-  const show = (id, on) => { $(id).style.display = on ? '' : 'none'; };
-  const label = (id, at) => {
-    if (!at) { show(id, false); return; }
-    $(id).setAttribute('x', Math.min(W - 36, Math.max(36, at[0])));
-    $(id).setAttribute('y', Math.max(PAD_T + 14, at[1] - 10));
-    show(id, true);
-  };
+  const estimatedMorningWh = state.today.estimated_morning_wh || 0;
+  const estimate = illustrativeMorning(sunriseMin, todayPts[0], estimatedMorningWh, capKw);
+  const estXY = estimate.map(p => [x(p[0]), y(p[1])]);
+  $('estimate-path').setAttribute('d', !hourly && estXY.length ? 'M ' + estXY.map(p => p.join(',')).join(' L ') : '');
+  $('legend-estimate').hidden = hourly ? !estimatedMorningWh : estXY.length === 0;
+  $('legend-estimate-label').textContent = hourly && estimatedMorningWh
+    ? `${fmtKwh(estimatedMorningWh)} estimated before readings`
+    : 'estimated morning output';
 
   // Clear sky: the whole day, as the ceiling today could have reached.
   const clearXY = fcPts.filter(p => p[0] >= sunriseMin && p[0] <= sunsetMin).map(p => [x(p[0]), y(p[2])]);
   $('clear-path').setAttribute('d', !hourly ? smoothPath(clearXY) : '');
-  // Label it over the afternoon still to come (or just past its peak at
-  // night), where it's clear of today's line.
-  const nowXc = x(nowMin);
-  const clearAhead = isNight ? [] : clearXY.filter(p => p[0] > nowXc + 40);
-  const clearAt = clearAhead.length > 3 ? clearAhead[Math.floor(clearAhead.length * 0.55)]
-    : clearXY[Math.min(clearXY.length - 1, Math.round(clearXY.length * 0.62))];
-  label('clear-label', !hourly && clearXY.length ? clearAt : null);
+  $('legend-clear').hidden = !fc;
 
   // Forecast: only the part of the day still to come, picking up from the
   // last real sample.
@@ -1199,9 +1244,7 @@ function drawArc(isNight) {
   const fcXY = futureFc.map(p => [x(p[0]), y(p[1])]);
   if (fcXY.length && pathPts.length && !diag) fcXY.unshift(pathPts[pathPts.length - 1]);
   $('fc-path').setAttribute('d', !hourly && fcXY.length > 1 ? smoothPath(fcXY) : '');
-  // Forecast label goes under its line (the clear-sky label sits above).
-  const fcAt = fcXY.length > 6 ? fcXY[Math.floor(fcXY.length * 0.3)] : null;
-  label('fc-label', !hourly && fcAt && W >= 560 ? [fcAt[0], Math.min(y(0) - 6, fcAt[1] + 30)] : null);
+  $('legend-forecast').hidden = !hourly && fcXY.length <= 1;
 
   // Outages: a shaded band over each span the panels were off with sun about.
   $('outage-bands').innerHTML = todayOutages().map(sp => {
@@ -1216,23 +1259,20 @@ function drawArc(isNight) {
   const ghostPts = fc || hourly ? [] : yList.filter(p => p[0] >= sunriseMin && p[0] <= sunsetMin);
   const ghostXY = ghostPts.map(p => [x(p[0]), y(p[1])]);
   $('ghost-path').setAttribute('d', smoothPath(ghostXY));
-  if (ghostXY.length) {
-    const ahead = isNight ? [] : ghostPts.map((p, i) => [p, ghostXY[i]]).filter(([p]) => p[0] > nowMin + 20);
-    label('ghost-label', ahead.length >= 3 ? ahead[Math.floor(ahead.length / 2)][1] : ghostXY.reduce((a, b) => (b[1] < a[1] ? b : a)));
-  } else show('ghost-label', false);
+  $('legend-yesterday').hidden = ghostXY.length === 0;
 
   // Per-hour bars: clear sky behind, forecast as a dashed outline, what was
   // actually made as a solid bar. One kWh per hour = one kW average, so the
   // same y-scale (and the inverter-limit line) still applies.
   let hours = [];
   if (hourly) {
-    const act = hourlyActualWh(series);
+    const act = hourlyActualWh(todayPts, sunriseMin, Math.max(0, state.today.produced_wh - estimatedMorningWh));
     const nowH = Math.floor(nowMin / 60);
     for (let h = Math.floor(sunriseMin / 60); h * 60 < sunsetMin; h++) {
       let fcWh = 0, clearWh = 0;
       for (const p of fcPts) if (Math.floor(p[0] / 60) === h) { fcWh += p[1] * 250; clearWh += p[2] * 250; }
       const past = isNight || h < nowH, current = !isNight && h === nowH;
-      hours.push({ h, fcWh, clearWh, actWh: past || current ? (act[h] || 0) : null, current });
+      hours.push({ h, fcWh, clearWh, actWh: past || current ? (act[h] ?? null) : null, current });
     }
     const slot = W / (span / 60);
     const bw = Math.max(4, slot * 0.62);
@@ -1283,7 +1323,7 @@ function attachArcInteraction() {
       const b = g.hours.find(b => b.h === Math.floor(min / 60));
       if (!b) return;
       rows.push(`<b>${to12h(hm(b.h * 60))} to ${to12h(hm(b.h * 60 + 60))}</b>`);
-      if (b.actWh != null) rows.push(`Made ${fmtIN(2).format(b.actWh / 1000)} kWh${b.current ? ' so far' : ''}`);
+      if (b.actWh != null) rows.push(`Generated ≈${fmtIN(2).format(b.actWh / 1000)} kWh${b.current ? ' so far' : ''}`);
       rows.push(`Forecast ${fmtIN(2).format(b.fcWh / 1000)} kWh`);
       rows.push(`Clear sky ${fmtIN(2).format(b.clearWh / 1000)} kWh`);
     } else {
@@ -1301,14 +1341,13 @@ function attachArcInteraction() {
     tip.innerHTML = rows.join('<br>');
     tip.style.display = 'block';
     const px = clientX - rect.left;
-    let left = px + 12;
-    if (left + 170 > wrap.clientWidth) left = px - 182;
+    const left = px + 12 + tip.offsetWidth <= wrap.clientWidth ? px + 12 : px - 12 - tip.offsetWidth;
     tip.style.left = Math.max(0, left) + 'px';
     tip.style.top = '30px';
   }
   svg.addEventListener('pointermove', (e) => show(e.clientX));
+  svg.addEventListener('pointerdown', (e) => show(e.clientX));
   svg.addEventListener('pointerleave', () => tip.style.display = 'none');
-  svg.addEventListener('keydown', (e) => { if (e.key === 'Escape') tip.style.display = 'none'; });
   document.querySelectorAll('#view-toggle button').forEach(b => b.addEventListener('click', () => setChartView(b.dataset.view)));
   setChartView(chartView);
 }
@@ -1388,45 +1427,70 @@ function renderCalendar() {
   $('month-prev').disabled = !!inst && vy * 12 + vm <= inst[0] * 12 + inst[1];
 
   const grid = $('cal-grid');
-  const setGrid = (h) => { if (grid.__html !== h) { grid.__html = h; grid.innerHTML = h; attachTooltips(grid.querySelectorAll('[data-tip]')); } };
-  if (!month) {
+  const statsEl = $('month-stats');
+  const setStats = (markup) => {
+    if (statsEl.__html === markup) return;
+    statsEl.__html = markup;
+    statsEl.innerHTML = markup;
+  };
+  const setGrid = (h) => {
+    if (grid.__html === h) return;
+    const focusedDate = grid.contains(document.activeElement) ? document.activeElement.dataset.date : null;
+    grid.__html = h;
+    grid.innerHTML = h;
+    attachTooltips(grid.querySelectorAll('[data-tip]'));
+    if (focusedDate) grid.querySelector(`[data-date="${focusedDate}"]`)?.focus({ preventScroll: true });
+  };
+  if (!month || month.year !== vy || month.month !== vm) {
+    if (isCurrent) {
+      setGrid('');
+      setStats('<div class="month-error" role="status">Waiting for this month’s production data.</div>');
+      return;
+    }
     if (monthFailed.has(key)) {
       setGrid('');
-      $('month-stats').innerHTML = `<div class="month-error">Couldn't load ${mName}.<button id="month-retry">Try again</button></div>`;
+      setStats(`<div class="month-error">Couldn't load ${mName}.<button id="month-retry">Try again</button></div>`);
       $('month-retry').onclick = () => showMonth(vy, vm);
     }
     return; // still loading: keep the previous grid, dimmed
   }
   const days = month.days || [];
-  if (!days.length) { setGrid(''); $('month-stats').innerHTML = ''; return; }
+  if (!days.length) { setGrid(''); setStats(''); return; }
   const firstDow = (new Date(Date.UTC(vy, vm - 1, 1)).getUTCDay() + 6) % 7; // Mon=0
   let cellsHtml = '';
   for (let i = 0; i < firstDow; i++) cellsHtml += '<div></div>';
   const maxWh = Math.max(1, ...days.map(d => d.produced_wh || 0));
   const openDate = $('day-dialog').open ? dayDate : null;
+  const today = todayIso();
   for (const d of days) {
     const isToday = isCurrent && d.day === now.getUTCDate();
     if (d.not_installed) {
       cellsHtml += `<div class="cal-day not-installed empty-mist"><div class="d">${d.day}</div></div>`;
       continue;
     }
+    const date = `${vy}-${pad2(vm)}-${pad2(d.day)}`;
     if (d.produced_wh == null) {
-      cellsHtml += `<div class="cal-day empty-mist${isToday ? ' today' : ''}"><div class="d">${d.day}</div></div>`;
+      if (date < today) {
+        const tip = `${MONTH_NAMES[vm-1]} ${d.day}: no confirmed generation total`;
+        cellsHtml += `<button type="button" class="cal-day empty-mist unknown${date === openDate ? ' selected' : ''}" data-date="${date}" data-tip="${tip}" aria-haspopup="dialog" aria-label="${tip}. Show available readings."><span class="d">${d.day}</span><span class="v">–</span></button>`;
+      } else {
+        cellsHtml += `<div class="cal-day empty-mist${isToday ? ' today' : ''}"><div class="d">${d.day}</div></div>`;
+      }
       continue;
     }
-    const date = `${vy}-${pad2(vm)}-${pad2(d.day)}`;
     const t = d.produced_wh / maxWh;
     const bg = mixColor(t);
-    const kwh = fmtIN(1).format(d.produced_wh / 1000);
+    const energy = fmtEnergy(d.produced_wh);
     const earn = state.plant.price_per_kwh ? fmtCurrency(d.produced_wh / 1000 * state.plant.price_per_kwh) : null;
-    const tip = `${MONTH_NAMES[vm-1]} ${d.day}: ${kwh} kWh${earn ? ', ' + earn : ''}`;
-    cellsHtml += `<div class="cal-day${isToday ? ' today' : ''}${date === openDate ? ' selected' : ''}" style="background:${bg}" data-date="${date}" data-tip="${tip}" role="button" tabindex="0" aria-label="${tip}. Show this day's curve."><div class="d">${d.day}</div><div class="v">${kwh}</div></div>`;
+    const tip = `${MONTH_NAMES[vm-1]} ${d.day}: ${energy.text} ${energy.unit}${earn ? ', ' + earn : ''}`;
+    cellsHtml += `<button type="button" class="cal-day${isToday ? ' today' : ''}${date === openDate ? ' selected' : ''}" style="background:${bg}" data-date="${date}" data-tip="${tip}"${isToday ? ' aria-current="date"' : ''} aria-haspopup="dialog" aria-label="${tip}. Show this day's curve."><span class="d">${d.day}</span><span class="v">${energy.unit === 'kWh' ? energy.text : html(energy)}</span></button>`;
   }
   setGrid(cellsHtml);
 
   const stats = [];
-  stats.push({ figure: html(fmtEnergy(month.total_wh || 0)), label: isCurrent ? 'so far this month' : `made in ${mName}` });
-  if (state.plant.price_per_kwh) {
+  const hasTotals = days.some(d => d.produced_wh != null);
+  stats.push({ figure: hasTotals ? html(fmtEnergy(month.total_wh)) : '–', label: hasTotals ? (isCurrent ? 'so far this month' : `made in ${mName}`) : 'no confirmed generation for this month' });
+  if (hasTotals && state.plant.price_per_kwh) {
     stats.push({ figure: fmtCurrency((month.total_wh || 0) / 1000 * state.plant.price_per_kwh), label: isCurrent ? 'worth so far this month' : `worth in ${mName}` });
   }
   // Average over finished days only — today's partial total would drag it down.
@@ -1437,8 +1501,7 @@ function renderCalendar() {
   if (month.best_day) {
     stats.push({ figure: html(fmtEnergy(month.best_day.produced_wh)), label: `best day · ${month.best_day.day} ${MONTH_NAMES[vm-1]}` });
   }
-  const statsHtml = stats.map(s => `<div class="stat"><div class="figure">${s.figure}</div><div class="label">${s.label}</div></div>`).join('');
-  if ($('month-stats').__html !== statsHtml) { $('month-stats').__html = statsHtml; $('month-stats').innerHTML = statsHtml; }
+  setStats(stats.map(s => `<div class="stat"><div class="figure">${s.figure}</div><div class="label">${s.label}</div></div>`).join(''));
 }
 function mixColor(t) {
   const lo = getComputedStyle(document.documentElement).getPropertyValue('--cal-lo').trim();
@@ -1449,32 +1512,56 @@ function mixColor(t) {
 function renderYear() {
   const now = istNow();
   $('year-head').textContent = String(state.year.year || now.getUTCFullYear());
-  const months = state.year.months || [];
-  const maxWh = Math.max(1, ...months.map(m => m.produced_wh || 0));
+  const months = (state.year.months || []).map(m => {
+    const detail = monthCache.get(ymKey(state.year.year, m.month));
+    if (!detail || m.not_installed) return m;
+    const known = detail.days.some(d => !d.not_installed && d.produced_wh != null);
+    return { ...m, produced_wh: known ? detail.total_wh : null };
+  });
   const curMonth = state.month.month || (now.getUTCMonth() + 1);
-  const anyNotInstalled = months.some(m => m.not_installed);
   const [vy, vm] = viewYm || curYm();
   const viewingMonth = (state.year.year === vy) ? vm : null;
-  const barsHtml = months.map(m => {
-    if (m.not_installed) return `<div class="year-col"><div class="year-bar dash"></div></div>`;
-    if (m.produced_wh == null) return `<div class="year-col"></div>`;
-    const h = Math.max(2, (m.produced_wh / maxWh) * 170);
-    const kwh = fmtIN(0).format(m.produced_wh / 1000);
-    const tip = `${MONTH_NAMES[m.month-1]} ${state.year.year}: ${kwh} kWh`;
-    return `<div class="year-col${m.month === viewingMonth ? ' viewing' : ''}" data-ym="${ymKey(state.year.year, m.month)}" role="button" tabindex="0" aria-label="${tip}. Show this month."><div class="val">${kwh}</div><div class="year-bar" style="height:${h}px" data-tip="${tip}"></div></div>`;
-  }).join('') + (anyNotInstalled ? `<div class="not-installed-note">Before the panels went up</div>` : '');
-  const bars = $('year-bars');
-  if (bars.__html !== barsHtml) { bars.__html = barsHtml; bars.innerHTML = barsHtml; attachTooltips(bars.querySelectorAll('[data-tip]')); }
-  $('year-labels').innerHTML = months.map(m => `<span class="${m.month === viewingMonth ? 'viewing' : (m.month === curMonth ? 'current' : '')}">${MONTH_NAMES[m.month-1]}</span>`).join('');
+  const svg = $('year-svg');
+  const W = Math.max(300, Math.round(svg.parentElement.clientWidth || 720));
+  const H = Math.max(180, Math.round(svg.parentElement.clientHeight || 240));
+  const PAD_L = 46, PAD_R = 12, PAD_T = 14, PAD_B = 34;
+  svg.setAttribute('viewBox', `0 0 ${W} ${H}`);
 
-  const installDate = state.plant.install_date;
+  const values = months.filter(m => m.produced_wh != null && !m.not_installed).map(m => m.produced_wh / 1000);
+  const rawMax = Math.max(1, ...values);
+  const pow10 = 10 ** Math.floor(Math.log10(rawMax));
+  const norm = rawMax / pow10;
+  const nice = norm <= 1 ? 1 : norm <= 2 ? 2 : norm <= 5 ? 5 : 10;
+  const yMax = nice * pow10;
+  const x = (month) => PAD_L + ((month - 1) / 11) * (W - PAD_L - PAD_R);
+  const y = (kwh) => H - PAD_B - (Math.max(0, kwh) / yMax) * (H - PAD_B - PAD_T);
+
+  const points = months.filter(m => m.produced_wh != null && !m.not_installed).map(m => [x(m.month), y(m.produced_wh / 1000)]);
+  const line = smoothPath(points);
+  const area = points.length > 1 ? `${line} L ${points[points.length - 1][0]},${y(0)} L ${points[0][0]},${y(0)} Z` : '';
+  const gridLines = [0, 0.25, 0.5, 0.75, 1].map(t => {
+    const yy = y(yMax * t);
+    const v = yMax * t;
+    return `<line class="${t === 0 ? 'baseline' : 'grid-line'}" x1="${PAD_L}" x2="${W - PAD_R}" y1="${yy}" y2="${yy}"/><text class="axis" x="${PAD_L - 9}" y="${yy + 4}" text-anchor="end">${fmtIN(v >= 10 ? 0 : 1).format(v)}</text>`;
+  }).join('');
+  const labels = Array.from({ length: 12 }, (_, i) => `<text class="axis" x="${x(i + 1)}" y="${H - 8}" text-anchor="middle">${MONTH_NAMES[i]}</text>`).join('');
+  const hitW = Math.max(16, (W - PAD_L - PAD_R) / 11);
+  const hits = months.filter(m => m.produced_wh != null && !m.not_installed).map(m => {
+    const tip = `${MONTH_NAMES[m.month-1]} ${state.year.year}: ${fmtKwh(m.produced_wh)}`;
+    const cls = m.month === viewingMonth ? ' viewing' : (m.month === curMonth ? ' current' : '');
+    return `<g class="year-month${cls}" data-ym="${ymKey(state.year.year, m.month)}" data-tip="${tip}" role="button" tabindex="0" aria-label="${tip}. Show this month."><rect class="year-hit" x="${x(m.month) - hitW / 2}" y="${PAD_T}" width="${hitW}" height="${H - PAD_T - PAD_B}"/><circle class="year-point" cx="${x(m.month)}" cy="${y(m.produced_wh / 1000)}" r="4.5"/></g>`;
+  }).join('');
+  const chartHtml = `<defs><linearGradient id="year-fill" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="var(--leaf)" stop-opacity="0.25"/><stop offset="100%" stop-color="var(--leaf)" stop-opacity="0.02"/></linearGradient></defs>${gridLines}${labels}${area ? `<path class="production-fill" d="${area}"/>` : ''}${line ? `<path class="production-line" d="${line}"/>` : ''}${hits}`;
+  if (svg.__html !== chartHtml) { svg.__html = chartHtml; svg.innerHTML = chartHtml; attachTooltips(svg.querySelectorAll('[data-tip]')); }
+
+  const yearTotalWh = months.reduce((sum, m) => sum + (m.produced_wh || 0), 0);
   const stats = [];
   stats.push({
-    figure: html(fmtEnergy(state.year.since_install_wh || 0)),
-    label: installDate ? `since the panels went up on ${fmtDateLong(installDate, false)}` : 'since the panels went up',
+    figure: html(fmtEnergy(yearTotalWh)),
+    label: `recorded in ${state.year.year || now.getUTCFullYear()}`,
   });
   if (state.plant.price_per_kwh) {
-    stats.push({ figure: fmtCurrency((state.year.since_install_wh || 0) / 1000 * state.plant.price_per_kwh), label: 'worth, all told' });
+    stats.push({ figure: fmtCurrency(yearTotalWh / 1000 * state.plant.price_per_kwh), label: 'worth of recorded production' });
   }
   $('year-stats').innerHTML = stats.map(s => `<div class="stat"><div class="figure">${s.figure}</div><div class="label">${s.label}</div></div>`).join('');
 }
@@ -1491,8 +1578,10 @@ function attachTooltips(nodes) {
     tip.textContent = n.getAttribute('data-tip');
     tip.style.display = 'block';
     const r = n.getBoundingClientRect();
-    tip.style.left = (r.left + window.scrollX) + 'px';
-    tip.style.top = (r.top + window.scrollY - 34) + 'px';
+    const left = Math.max(8, Math.min(r.left, window.innerWidth - tip.offsetWidth - 8));
+    const top = r.top >= tip.offsetHeight + 6 ? r.top - tip.offsetHeight - 6 : r.bottom + 6;
+    tip.style.left = (left + window.scrollX) + 'px';
+    tip.style.top = (top + window.scrollY) + 'px';
   }
 }
 
@@ -1507,34 +1596,38 @@ function renderSystem(isNight) {
   const alarms = state.alarms || [];
   const p = state.plant;
   const d = devs[0];
+  const local = localLive();
   let out = '';
   let statusClass = '';
   let statusTitle = '';
   let statusDetail = '';
 
   // Current status becomes the first row in the system table.
-  if (!d) {
+  if (!d && !local) {
     statusClass = 'rest';
     statusTitle = 'Waiting';
     statusDetail = 'Inverter details have not arrived from WAAREE yet.';
   } else if (alarms.length) {
     statusClass = 'alert';
-    statusTitle = alarms.length === 1 ? '1 alarm today' : `${alarms.length} alarms today`;
-    statusDetail = 'The inverter needs attention.';
+    statusTitle = alarms.length === 1 ? 'WAAREE reports 1 alarm today' : `WAAREE reports ${alarms.length} alarms today`;
+    statusDetail = local ? 'Local readings are arriving. Check the reported alarm.' : 'The inverter needs attention.';
   } else if (diag) {
     statusClass = 'alert';
     statusTitle = esc(diag.title);
     statusDetail = 'The latest readings need attention.';
-  } else if (d.status === 2) {
+  } else if (d && d.status === 2) {
     statusClass = 'alert';
-    statusTitle = 'Inverter fault';
-    statusDetail = 'The inverter is reporting a fault.';
-  } else if (d.status !== 1 && isNight) {
+    statusTitle = local ? 'WAAREE reports a fault' : 'Inverter fault';
+    statusDetail = local ? 'Local inverter readings are still arriving. Check the inverter for an error.' : 'The inverter is reporting a fault.';
+  } else if (local) {
+    statusTitle = 'Inverter online';
+    statusDetail = 'Receiving local inverter readings.';
+  } else if (d && d.status !== 1 && isNight) {
     // An inverter is always "offline" at night; not something to flag.
     statusClass = 'rest';
     statusTitle = 'All quiet';
     statusDetail = 'The inverter sleeps until sunrise.';
-  } else if (d.status !== 1) {
+  } else if (d && d.status !== 1) {
     statusClass = 'alert';
     statusTitle = 'Inverter offline';
     statusDetail = 'No live inverter connection right now.';
@@ -1615,9 +1708,9 @@ function logLine(e) {
     return { icon: 'ic-alert', cls: 'alarm', title: 'Inverter alarm', at: from, detail: e.detail ? esc(e.detail) : 'No details from WAAREE.' };
   }
   const mins = hhmmToMin(e.to) - hhmmToMin(e.from);
-  const lost = e.lost_wh != null && e.lost_wh >= 100 ? ` About ${fmtKwh(e.lost_wh)} missed.` : '';
+  const lost = e.lost_wh != null && e.lost_wh >= 100 ? ` About ${fmtKwh(e.lost_wh)} of possible output estimated.` : '';
   const title = e.kind === 'no_data' ? 'Inverter went quiet' : 'Power cut';
-  const why = e.kind === 'no_data' ? 'WAAREE stopped receiving readings.' : 'The inverter stayed online, but the panels produced nothing.';
+  const why = e.kind === 'no_data' ? 'No inverter readings were recorded.' : 'The inverter stayed online, but the panels produced nothing.';
   return {
     icon: e.kind === 'no_data' ? 'ic-clock' : 'ic-alert', cls: e.kind, title,
     at: e.ongoing ? `since ${from}` : `${from} to ${to12h(e.to)}`,
@@ -1660,6 +1753,7 @@ function esc(s) { return String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&
 // Today is drawn straight from the polled state; any other day comes from
 // /api/day (finished days never change, so they're cached for the page).
 let dayDate = null;
+let dayTriggerDate = null;
 const dayCache = new Map();
 const dayFailed = new Set();
 function todayIso() { const n = istNow(); return `${n.getUTCFullYear()}-${pad2(n.getUTCMonth() + 1)}-${pad2(n.getUTCDate())}`; }
@@ -1672,7 +1766,7 @@ function dayData(iso) {
   if (iso === todayIso()) {
     const t = state.today;
     const f = forecastToday();
-    return { date: iso, series: t.series || [], produced_wh: t.produced_wh, peak_w: t.peak_w, peak_at: t.peak_at, sunrise: state.sun.sunrise, sunset: state.sun.sunset,
+    return { date: iso, series: t.series || [], produced_wh: t.produced_wh, estimated_morning_wh: t.estimated_morning_wh, peak_w: t.peak_w, peak_at: t.peak_at, sunrise: state.sun.sunrise, sunset: state.sun.sunset,
       weather: f ? { code: f.weather_code, cloud_pct: f.cloud_pct, precip_mm: f.precip_mm, temp_min: f.temp_min, temp_max: f.temp_max } : null,
       events: (state.events || []).filter(e => e.date === iso) };
   }
@@ -1683,7 +1777,10 @@ async function openDay(iso) {
   dayDate = iso;
   $('cal-tooltip').style.display = 'none';
   const dlg = $('day-dialog');
-  if (!dlg.open) dlg.showModal();
+  if (!dlg.open) {
+    dayTriggerDate = iso;
+    dlg.showModal();
+  }
   renderDay();
   safeRender(); // moves the calendar's selected ring
   if (!dayData(iso)) {
@@ -1709,7 +1806,7 @@ function renderDay() {
   const data = dayData(iso);
   const when = isToday ? 'so far today' : iso === shiftDate(todayIso(), -1) ? 'Yesterday' : '';
   const sky = data && data.weather ? dayWeatherPhrase(data.weather) : '';
-  const sub = cap1([when, sky].filter(Boolean).join('. '));
+  const sub = cap1([when, data?.estimated_morning_wh ? `Includes ~${fmtIN(1).format(data.estimated_morning_wh / 1000)} kWh estimated from the counter; dashed line is illustrative` : '', sky].filter(Boolean).join('. '));
   $('day-title').innerHTML = `${wd} ${d} ${MONTH_FULL[m - 1]}${yearPart}<span class="sub">${esc(sub)}</span>`;
   $('day-next').disabled = iso >= todayIso();
   const inst = state.plant.install_date;
@@ -1730,8 +1827,9 @@ function renderDay() {
   }
 
   const price = state.plant.price_per_kwh;
-  const cells = [{ figure: html(fmtEnergy(data.produced_wh)), label: isToday ? 'made so far' : 'made' }];
-  if (price) cells.push({ figure: fmtCurrency(data.produced_wh / 1000 * price), label: 'worth' });
+  const totalKnown = data.produced_wh != null;
+  const cells = [{ figure: totalKnown ? html(fmtEnergy(data.produced_wh)) : '–', label: totalKnown ? (isToday ? 'made so far' : 'made') : 'generation total unavailable' }];
+  if (price && totalKnown) cells.push({ figure: fmtCurrency(data.produced_wh / 1000 * price), label: 'worth' });
   cells.push({ figure: data.peak_w ? html(fmtPower(data.peak_w)) : '–', label: data.peak_at ? `peak at ${to12h(data.peak_at)}` : 'peak' });
   const missed = (data.events || []).reduce((a, e) => a + (e.kind !== 'alarm' && e.lost_wh ? e.lost_wh : 0), 0);
   if (missed >= 100) cells.push({ figure: html(fmtEnergy(missed)), label: 'missed to outages' });
@@ -1790,6 +1888,8 @@ function drawDay(data, pts) {
   const xy = inRange.map(p => [x(p[0]), y(p[1])]);
   const line = smoothPath(xy);
   const fill = xy.length ? line + `L ${xy[xy.length - 1][0]},${y(0)} L ${xy[0][0]},${y(0)} Z` : '';
+  const estimate = illustrativeMorning(hhmmToMin(data.sunrise), inRange[0], data.estimated_morning_wh, capKw).map(p => [x(p[0]), y(p[1])]);
+  const estimatePath = estimate.length ? 'M ' + estimate.map(p => p.join(',')).join(' L ') : '';
   let peak = inRange[0];
   for (const p of inRange) if (p[1] > peak[1]) peak = p;
   const noon = 12 * 60;
@@ -1809,6 +1909,7 @@ function drawDay(data, pts) {
     <line x1="0" x2="${W}" y1="${y(0)}" y2="${y(0)}" stroke="var(--mist)" stroke-width="1.5"/>
     ${ticks.map(t => `<text class="axis" x="${Math.min(W, Math.max(0, x(t.m)))}" y="${H - 10}" text-anchor="${t.anchor}">${t.label}</text>`).join('')}
     <path d="${fill}" fill="url(#day-fill)"/>
+    <path d="${estimatePath}" fill="none" stroke="var(--leaf)" stroke-width="2.5" stroke-dasharray="7 5"/>
     <path d="${line}" fill="none" stroke="var(--leaf)" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
     <circle cx="${x(peak[0])}" cy="${y(peak[1])}" r="5" fill="var(--leaf)" stroke="var(--paper)" stroke-width="2"/>
     <line id="day-guide" x1="0" x2="0" y1="${PAD_T}" y2="${y(0)}" stroke="var(--ink-soft)" stroke-width="1" stroke-dasharray="3 4" style="display:none"/>
@@ -1847,8 +1948,8 @@ function wireHistory() {
     el.addEventListener('click', fn);
     el.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); fn(e); } });
   };
-  onActivate($('cal-grid'), (e) => { const c = e.target.closest('[data-date]'); if (c) openDay(c.dataset.date); });
-  onActivate($('year-bars'), (e) => {
+  $('cal-grid').addEventListener('click', (e) => { const c = e.target.closest('[data-date]'); if (c) openDay(c.dataset.date); });
+  onActivate($('year-svg'), (e) => {
     const c = e.target.closest('[data-ym]');
     if (!c) return;
     const [y, m] = c.dataset.ym.split('-').map(Number);
@@ -1864,7 +1965,12 @@ function wireHistory() {
     if (e.key === 'ArrowLeft' && !$('day-prev').disabled) openDay(shiftDate(dayDate, -1));
     if (e.key === 'ArrowRight' && !$('day-next').disabled) openDay(shiftDate(dayDate, 1));
   });
-  dlg.addEventListener('close', () => { dayDate = null; safeRender(); });
+  dlg.addEventListener('close', () => {
+    dayDate = null;
+    safeRender();
+    $('cal-grid').querySelector(`[data-date="${dayTriggerDate}"]`)?.focus({ preventScroll: true });
+    dayTriggerDate = null;
+  });
   const svg = $('day-svg');
   svg.addEventListener('pointermove', dayPointer);
   svg.addEventListener('pointerdown', dayPointer);

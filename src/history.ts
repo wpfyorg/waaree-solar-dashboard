@@ -19,15 +19,17 @@ import { buildDay, DEFAULT_PR, fetchOpenMeteo, mockWeather, panelSetup } from ".
 import * as mapping from "./mapping";
 import type { CurvePoint, DayWeather, LogEvent, Month, State } from "./model";
 import * as sun from "./sun";
-import { dayCurve, dayProducedWh, fillMonthDays, loadDay, monthFromTotals, monthTotals, stickEnabled, tzMin } from "./stick";
+import { dayCurve, loadDay, localDate, localDayYield, monthFromTotals, monthTotals, reconcileDayWh, reconcileMonthWithLocal, stickEnabled, tzMin } from "./stick";
 
 const DAY_CACHE_TTL = 400 * 86400;
 const MONTH_CACHE_TTL = 400 * 86400;
+const CLOSED_MONTHS_INTERVAL = 60 * 60;
 
 export interface DayDetail {
   date: string;
   series: CurvePoint[];
-  produced_wh: number;
+  produced_wh: number | null;
+  estimated_morning_wh?: number;
   peak_w: number;
   peak_at: string;
   sunrise: string;
@@ -44,13 +46,17 @@ function pad(n: number, w = 2): string {
   return String(n).padStart(w, "0");
 }
 
-function todayIst(): [number, number, number] {
-  return mapping.civilToday(Math.floor(Date.now() / 1000));
+function todayIst(env: Env, state: State | null): [number, number, number] {
+  const mockNow = isMock(env) && state ? Date.parse(state.server_now) : NaN;
+  return mapping.civilToday(Math.floor((Number.isFinite(mockNow) ? mockNow : Date.now()) / 1000));
 }
 
 async function getState(env: Env): Promise<State | null> {
   const raw = await env.SOLAR_KV.get("state");
-  return raw ? (JSON.parse(raw) as State) : null;
+  if (!raw) return null;
+  const state = JSON.parse(raw) as State;
+  mapping.syncCurrentProduction(state);
+  return state;
 }
 
 function installDate(state: State | null): [number, number, number] | null {
@@ -104,7 +110,8 @@ function parseYm(s: string | null): [number, number] {
 export async function dayDetail(env: Env, dateParam: string | null): Promise<DayDetail> {
   const [y, m, d] = parseDate(dateParam);
   const date = `${y}-${pad(m)}-${pad(d)}`;
-  const [ty, tm, td] = todayIst();
+  const state = await getState(env);
+  const [ty, tm, td] = todayIst(env, state);
   const dayNum = mapping.daysFromCivil(y, m, d);
   const todayNum = mapping.daysFromCivil(ty, tm, td);
   if (dayNum > todayNum) throw new BadRequest("date is in the future");
@@ -112,7 +119,6 @@ export async function dayDetail(env: Env, dateParam: string | null): Promise<Day
   const lat = parseFloat(env.LAT) || sun.DEFAULT_LAT;
   const lon = parseFloat(env.LON) || sun.DEFAULT_LON;
   const { sunrise, sunset } = sun.sunTimes(lat, lon, y, m, d);
-  const state = await getState(env);
   // Alarms only exist in the kept log; everything else is worked out below.
   const alarms = (state?.events ?? []).filter((e) => e.date === date && e.kind === "alarm");
   const empty = { series: [], produced_wh: 0, peak_w: 0, peak_at: "", sunrise, sunset, weather: null, events: [] };
@@ -121,13 +127,16 @@ export async function dayDetail(env: Env, dateParam: string | null): Promise<Day
   if (inst && dayNum < mapping.daysFromCivil(...inst)) return { date, ...empty };
 
   // Today is live: the polled state already has its curve, log and forecast.
-  if (state && dayNum === todayNum && state.today.series.length) {
+  const stateDay = state ? mapping.civilToday(Math.floor(Date.parse(state.server_now) / 1000)) : null;
+  if (state && state.status !== "unconfigured" && dayNum === todayNum &&
+      stateDay?.[0] === y && stateDay[1] === m && stateDay[2] === d) {
     const t = state.today;
     const f = state.forecast?.today.date === date ? state.forecast.today : null;
     return {
       date,
       series: t.series,
       produced_wh: t.produced_wh,
+      ...(t.estimated_morning_wh ? { estimated_morning_wh: t.estimated_morning_wh } : {}),
       peak_w: t.peak_w,
       peak_at: t.peak_at,
       sunrise,
@@ -140,19 +149,27 @@ export async function dayDetail(env: Env, dateParam: string | null): Promise<Day
   }
 
   const key = `day2:${date}`;
+  const hasStick = stickEnabled(env);
+  const stickRecs = hasStick ? await loadDay(env, date) : [];
+  const tz = tzMin(env);
+  const first = stickRecs[0];
+  const previous = first ? await loadDay(env, localDate(first.t - 86400, tz)) : [];
+  const local = first ? localDayYield(env, stickRecs, previous, tz) : undefined;
+  const fromStick = local && (stickRecs.length >= 3 || local.wh > 0);
   const cached = await env.SOLAR_KV.get(key);
-  if (cached) return withAlarms(JSON.parse(cached) as DayDetail, alarms);
-
-  // The stick's own records, for days WAAREE's cloud never got (or can't
-  // serve any more). They are already in KV, so nothing is cached here.
-  const stickRecs = stickEnabled(env) ? await loadDay(env, date) : [];
-  const fromStick = stickRecs.length >= 3;
+  if (cached && !local?.complete) {
+    const day = JSON.parse(cached) as DayDetail;
+    if (reconcileDayWh(day.produced_wh, local) === day.produced_wh) {
+      if (hasStick && dayNum < todayNum && day.produced_wh === 0) day.produced_wh = null;
+      return withAlarms(day, alarms);
+    }
+  }
 
   let series: CurvePoint[];
   let curveWh: number;
   if (fromStick) {
-    series = dayCurve(stickRecs, tzMin(env));
-    curveWh = dayProducedWh(stickRecs);
+    series = dayCurve(stickRecs, tz);
+    curveWh = local.wh;
   } else if (state && dayNum === todayNum - 1 && state.yesterday.series.length) {
     series = state.yesterday.series;
     curveWh = state.yesterday.produced_wh;
@@ -166,16 +183,19 @@ export async function dayDetail(env: Env, dateParam: string | null): Promise<Day
     curveWh = curve.produced_wh;
   }
 
-  // The day's total from WAAREE's energy counter (what the calendar shows),
-  // not the curve's DC integral; see mapping.ts.
+  // Use the same yield as the calendar unless local coverage is complete.
   let counterWh: number | null = null;
-  try {
-    if (fromStick) throw new Error("stick day");
-    const month = await monthDetail(env, `${y}-${pad(m)}`);
-    counterWh = month.days.find((x) => x.day === d)?.produced_wh ?? null;
-  } catch {
-    // fall back to the curve
+  if (!local?.complete) {
+    try {
+      const month = await monthDetail(env, `${y}-${pad(m)}`);
+      counterWh = month.days.find((x) => x.day === d)?.produced_wh ?? null;
+    } catch {
+      // Fall back to the recorded yield or the curve when no report is available.
+    }
   }
+  const resolvedWh = reconcileDayWh(counterWh, local);
+  const unknown = hasStick && dayNum < todayNum && !resolvedWh && !local?.complete;
+  const producedWh = unknown ? null : resolvedWh ?? curveWh;
 
   // What the weather allowed that day, to find cuts in the curve.
   let weather: DayWeather | null = null;
@@ -198,7 +218,8 @@ export async function dayDetail(env: Env, dateParam: string | null): Promise<Day
   const detail: DayDetail = {
     date,
     series,
-    produced_wh: counterWh ?? curveWh,
+    produced_wh: producedWh,
+    ...(local?.estimatedMorningWh && producedWh === local.wh ? { estimated_morning_wh: local.estimatedMorningWh } : {}),
     ...peakOf(series),
     sunrise,
     sunset,
@@ -206,7 +227,7 @@ export async function dayDetail(env: Env, dateParam: string | null): Promise<Day
     events,
   };
   // Cache a finished day once everything it needs has arrived.
-  if (dayNum < todayNum && weatherOk && counterWh !== null && !isMock(env)) {
+  if (dayNum < todayNum && weatherOk && counterWh !== null && !fromStick && !isMock(env)) {
     await env.SOLAR_KV.put(key, JSON.stringify(detail), { expirationTtl: DAY_CACHE_TTL });
   }
   return withAlarms(detail, alarms);
@@ -232,12 +253,18 @@ function peakOf(series: CurvePoint[]): { peak_w: number; peak_at: string } {
 
 export async function monthDetail(env: Env, ymParam: string | null): Promise<Month> {
   const [y, m] = parseYm(ymParam);
-  const [ty, tm, td] = todayIst();
+  const state = await getState(env);
+  const [ty, tm, td] = todayIst(env, state);
   if (y * 12 + m > ty * 12 + tm) throw new BadRequest("month is in the future");
 
-  const state = await getState(env);
-  const isCurrent = y === ty && m === tm;
-  if (isCurrent && state && state.month.days.length) return state.month;
+  return resolvedMonth(env, state, y, m, y === ty && m === tm ? td : null);
+}
+
+async function resolvedMonth(env: Env, state: State | null, y: number, m: number, todayDay: number | null): Promise<Month> {
+  const isCurrent = todayDay !== null;
+  if (isCurrent && state && state.month.year === y && state.month.month === m && state.month.days.length) {
+    return state.month;
+  }
 
   const inst = installDate(state);
   const beforeInstall = (yy: number, mm: number, dd: number) =>
@@ -246,7 +273,11 @@ export async function monthDetail(env: Env, ymParam: string | null): Promise<Mon
   const key = `month:${y}-${pad(m)}`;
   if (!isCurrent) {
     const cached = await env.SOLAR_KV.get(key);
-    if (cached) return JSON.parse(cached) as Month;
+    if (cached) {
+      const month = JSON.parse(cached) as Month;
+      if (stickEnabled(env)) reconcileMonthWithLocal(month, await monthTotals(env, y, m), todayDay);
+      return month;
+    }
   }
 
   if (isMock(env)) {
@@ -256,7 +287,7 @@ export async function monthDetail(env: Env, ymParam: string | null): Promise<Mon
   let month: Month;
   try {
     const report = await withClient(env, (c, sid) => c.historyReport(sid, "month", ["generation"], y, m));
-    month = mapping.monthFromReport(report, y, m, isCurrent ? td : null, beforeInstall);
+    month = mapping.monthFromReport(report, y, m, todayDay, beforeInstall);
     // A month is only final once it's over and its data has arrived.
     if (!isCurrent && month.days.length) {
       await env.SOLAR_KV.put(key, JSON.stringify(month), { expirationTtl: MONTH_CACHE_TTL });
@@ -266,12 +297,36 @@ export async function monthDetail(env: Env, ymParam: string | null): Promise<Mon
     if (!stickEnabled(env)) throw e;
     const totals = await monthTotals(env, y, m);
     if (totals.size === 0) throw e;
-    return monthFromTotals(y, m, isCurrent ? td : null, totals);
+    return monthFromTotals(y, m, todayDay, totals);
   }
-  // Days the cloud has nothing for (it went quiet) come from the stick. Not
-  // cached above, so this never freezes a half-filled month.
-  if (stickEnabled(env) && month.days.some((x) => !x.not_installed && !x.produced_wh)) {
-    fillMonthDays(month, await monthTotals(env, y, m));
-  }
+  if (stickEnabled(env)) reconcileMonthWithLocal(month, await monthTotals(env, y, m), todayDay);
   return month;
+}
+
+/** Publish the same closed-month totals as the calendar, without re-reading history every poll. */
+export async function syncClosedYearMonths(env: Env, state: State, previous: State | null, now: number): Promise<void> {
+  if (!stickEnabled(env) || isMock(env)) return;
+  const [y, activeMonth] = mapping.civilToday(now);
+  if (state.year.year !== y) return;
+  const months = state.year.months.filter(entry => !entry.not_installed && entry.month < activeMonth);
+  if (!months.length) return;
+
+  const previousYear = previous?.year.year === y ? previous.year : null;
+  const checkedAt = Date.parse(previousYear?.closed_months_checked_at ?? "") / 1000;
+  const fresh = Number.isFinite(checkedAt) && checkedAt <= now && now - checkedAt < CLOSED_MONTHS_INTERVAL
+    && mapping.civilToday(checkedAt)[1] === activeMonth;
+  for (const entry of months) {
+    const lastKnown = previousYear?.months.find(m => m.month === entry.month);
+    if (lastKnown && Number.isFinite(checkedAt)) entry.produced_wh = lastKnown.produced_wh;
+    if (fresh) continue;
+    try {
+      const month = await resolvedMonth(env, state, y, entry.month, null);
+      if (month.days.length) {
+        entry.produced_wh = month.days.some(d => !d.not_installed && d.produced_wh !== null) ? month.total_wh : null;
+      }
+    } catch {
+      // Keep the last known total and refresh history on the next interval.
+    }
+  }
+  state.year.closed_months_checked_at = fresh ? previousYear!.closed_months_checked_at : mapping.isoFromUnix(now);
 }

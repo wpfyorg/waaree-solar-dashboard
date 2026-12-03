@@ -14,6 +14,7 @@
 
 import type { Env } from "./env";
 import * as mapping from "./mapping";
+import * as sun from "./sun";
 import { makeCurvePoint, type CurvePoint, type Month, type MonthDay, type State, type WaareeLink } from "./model";
 
 export interface StickRecord {
@@ -119,7 +120,12 @@ export function dayCurve(recs: StickRecord[], tz: number): CurvePoint[] {
  * trapezoid over the samples backs it up when the counter is missing or
  * the day's first samples were lost. */
 export function dayProducedWh(recs: StickRecord[]): number {
-  if (recs.length === 0) return 0;
+  const energy = dayEnergy(recs);
+  return energy.counterWh ?? energy.sampledWh;
+}
+
+function dayEnergy(recs: StickRecord[]): { sampledWh: number; counterWh: number | null } {
+  if (recs.length === 0) return { sampledWh: 0, counterWh: null };
   let integ = 0;
   for (let i = 1; i < recs.length; i++) {
     const dt = recs[i]!.t - recs[i - 1]!.t;
@@ -128,9 +134,76 @@ export function dayProducedWh(recs: StickRecord[]): number {
   const first = recs[0]!.life_wh;
   const last = recs[recs.length - 1]!.life_wh;
   const counter = first > 0 && last >= first ? last - first : 0;
-  // They agree within a few percent on a good day; if the counter is far
-  // under the integral (a reset, or lost first samples) use the integral.
-  return counter > 0 && counter >= integ * 0.5 ? counter : integ;
+  // They agree within a few percent on a good day. Reject counters that are
+  // far below the integral (reset / lost first samples) or far above it
+  // (stale/backlog record mapped into this day after a clock change).
+  const counterMax = Math.max(integ * 2, integ + 2000);
+  const counterWh = counter > 0 && counter >= integ * 0.5 && counter <= counterMax ? counter : null;
+  return { sampledWh: integ, counterWh };
+}
+
+/** Counter energy before the first sample, when the prior day ended at zero
+ * after sunset. Its timing is unknown: callers must label it as estimated. */
+export function missingMorningWh(env: Env, today: StickRecord[], previous: StickRecord[], tz: number): number {
+  const first = today[0], last = previous[previous.length - 1];
+  const capacity = Number(env.INVERTER_KW) * 1000;
+  if (!first || !last || !Number.isFinite(capacity) || capacity <= 0 || last.ac_w !== 0 || last.life_wh <= 0) return 0;
+  if (localDate(first.t - 86400, tz) !== localDate(last.t, tz)) return 0;
+  const [yy, mm, dd] = mapping.civilFromDays(Math.floor((last.t + tz * 60) / 86400));
+  const lat = Number(env.LAT) || sun.DEFAULT_LAT, lon = Number(env.LON) || sun.DEFAULT_LON;
+  const prevSun = sun.sunTimes(lat, lon, yy, mm, dd);
+  const [y, m, d] = mapping.civilFromDays(Math.floor((first.t + tz * 60) / 86400));
+  const sunrise = sun.sunTimes(lat, lon, y, m, d).sunrise;
+  const minutes = (v: string) => Number(v.slice(0, 2)) * 60 + Number(v.slice(3, 5));
+  const elapsed = minutes(localHHMM(first.t, tz)) - minutes(sunrise);
+  const missing = first.life_wh - last.life_wh;
+  if (localHHMM(last.t, tz) < prevSun.sunset || elapsed < 180 || missing <= 0 || missing > capacity * elapsed / 60) return 0;
+  // Reject counter resets and jumps inconsistent with inverter capacity.
+  for (let i = 1; i < today.length; i++) {
+    const a = today[i - 1]!, b = today[i]!;
+    if (b.t <= a.t || b.life_wh < a.life_wh || b.life_wh - a.life_wh > capacity * (b.t - a.t) / 3600 + 200) return 0;
+  }
+  return missing;
+}
+
+/** A finished day can replace a cloud daily total only with adequate coverage. */
+export function completeLocalDay(env: Env, records: StickRecord[], previous: StickRecord[], tz: number): boolean {
+  if (records.length < 3) return false;
+  const first = records[0]!, last = records[records.length - 1]!;
+  const [y, m, d] = mapping.civilFromDays(Math.floor((first.t + tz * 60) / 86400));
+  const times = sun.sunTimes(Number(env.LAT) || sun.DEFAULT_LAT, Number(env.LON) || sun.DEFAULT_LON, y, m, d);
+  const minutes = (v: string) => Number(v.slice(0, 2)) * 60 + Number(v.slice(3, 5));
+  if (minutes(localHHMM(last.t, tz)) < minutes(times.sunset) - 30) return false;
+  if (minutes(localHHMM(first.t, tz)) > minutes(times.sunrise) + 60 && !missingMorningWh(env, records, previous, tz)) return false;
+  return records.every((r, i) => !i || (r.t > records[i - 1]!.t && r.t - records[i - 1]!.t <= MAX_GAP_S));
+}
+
+interface LocalDayYield {
+  wh: number;
+  minimumWh: number;
+  estimatedMorningWh: number;
+  complete: boolean;
+}
+
+export function localDayYield(env: Env, records: StickRecord[], previous: StickRecord[], tz: number): LocalDayYield {
+  const energy = dayEnergy(records);
+  const estimatedMorningWh = missingMorningWh(env, records, previous, tz);
+  const counterWh = energy.counterWh !== null && records.every((r, i) => !i || r.life_wh >= records[i - 1]!.life_wh)
+    ? energy.counterWh : 0;
+  return {
+    wh: (energy.counterWh ?? energy.sampledWh) + estimatedMorningWh,
+    minimumWh: counterWh + estimatedMorningWh,
+    estimatedMorningWh,
+    complete: completeLocalDay(env, records, previous, tz),
+  };
+}
+
+/** Partial telemetry can fill a missing total or disprove a smaller cloud reading. */
+export function reconcileDayWh(cloudWh: number | null, local: LocalDayYield | undefined): number | null {
+  if (local?.complete || (local && local.wh > 0 && !cloudWh)) return local.wh;
+  // Ignore differences smaller than half the inverter counter's 100 Wh step.
+  if (local && cloudWh !== null && local.minimumWh > cloudWh + 50) return local.minimumWh;
+  return cloudWh;
 }
 
 function peakOf(points: CurvePoint[]): { peak_w: number; peak_at: string } {
@@ -178,11 +251,11 @@ function parseIso(s: string): number {
 
 /** Month with the given days' totals filled from the stick where `month`
  * has nothing; unfilled days keep their value. Returns true if it changed. */
-export function fillMonthDays(month: Month, totals: Map<number, number>): boolean {
+export function fillMonthDays(month: Month, totals: Map<number, number | null>, preferLocal = false): boolean {
   let changed = false;
   for (const d of month.days) {
     const wh = totals.get(d.day);
-    if (wh !== undefined && wh > 0 && !d.not_installed && !(d.produced_wh && d.produced_wh > 0)) {
+    if (wh !== undefined && (preferLocal || (wh !== null && wh > 0)) && !d.not_installed && (preferLocal || !(d.produced_wh && d.produced_wh > 0)) && d.produced_wh !== wh) {
       d.produced_wh = wh;
       changed = true;
     }
@@ -196,24 +269,42 @@ export function fillMonthDays(month: Month, totals: Map<number, number>): boolea
   return changed;
 }
 
-/** Day totals for a month, from whatever stick days are stored. */
-export async function monthTotals(env: Env, y: number, m: number): Promise<Map<number, number>> {
+/** One read per day supplies both confirmed counters and curve fallbacks. */
+export async function monthTotals(env: Env, y: number, m: number): Promise<Map<number, LocalDayYield>> {
   const n = mapping.daysFromCivil(m === 12 ? y + 1 : y, m === 12 ? 1 : m + 1, 1) - mapping.daysFromCivil(y, m, 1);
   const days = Array.from({ length: n }, (_, i) => i + 1);
   const lists = await Promise.all(days.map((d) => loadDay(env, `${String(y).padStart(4, "0")}-${pad(m)}-${pad(d)}`)));
-  const out = new Map<number, number>();
-  lists.forEach((l, i) => {
-    if (l.length) out.set(days[i]!, dayProducedWh(l));
+  const totals = new Map<number, LocalDayYield>();
+  const tz = tzMin(env);
+  const prevDate = localDate(mapping.daysFromCivil(y, m, 1) * 86400 - tz * 60 - 1, tz);
+  const prevMonthLast = await loadDay(env, prevDate);
+  lists.forEach((records, i) => {
+    if (!records.length) return;
+    const previous = i ? lists[i - 1]! : prevMonthLast;
+    totals.set(days[i]!, localDayYield(env, records, previous, tz));
   });
-  return out;
+  return totals;
 }
 
-export function monthFromTotals(y: number, m: number, todayDay: number | null, totals: Map<number, number>): Month {
+export function reconcileMonthWithLocal(month: Month, totals: Map<number, LocalDayYield>, todayDay: number | null): void {
+  const selected = new Map<number, number | null>();
+  for (const day of month.days) {
+    if (day.not_installed || (todayDay !== null && day.day > todayDay)) continue;
+    const local = totals.get(day.day);
+    const wh = reconcileDayWh(day.produced_wh, local);
+    // An empty historical cloud counter does not establish a measured zero.
+    const resolvedWh = wh === 0 && day.day !== todayDay && !local?.complete ? null : wh;
+    if (resolvedWh !== day.produced_wh) selected.set(day.day, resolvedWh);
+  }
+  fillMonthDays(month, selected, true);
+}
+
+export function monthFromTotals(y: number, m: number, todayDay: number | null, totals: Map<number, LocalDayYield>): Month {
   const n = mapping.daysFromCivil(m === 12 ? y + 1 : y, m === 12 ? 1 : m + 1, 1) - mapping.daysFromCivil(y, m, 1);
   const days: MonthDay[] = [];
   for (let d = 1; d <= n; d++) {
     const future = todayDay !== null && d > todayDay;
-    days.push({ day: d, produced_wh: future ? null : (totals.get(d) ?? 0), not_installed: false });
+    days.push({ day: d, produced_wh: future ? null : reconcileDayWh(null, totals.get(d)), not_installed: false });
   }
   const month: Month = { month: m, year: y, days, total_wh: 0, best_day: null };
   month.total_wh = days.reduce((a, d) => a + (d.produced_wh ?? 0), 0);
@@ -225,34 +316,34 @@ export function monthFromTotals(y: number, m: number, todayDay: number | null, t
  * Folds the stick's records into a polled `state` when they are newer than
  * what it holds. Returns true if anything changed. `nowSec` is real time.
  */
-export async function overlayStick(env: Env, state: State, nowSec: number): Promise<boolean> {
+export async function overlayStick(env: Env, state: State, nowSec: number, cloudAvailable = false): Promise<boolean> {
   if (!stickEnabled(env)) return false;
   const tz = tzMin(env);
   const todayD = localDate(nowSec, tz);
   const yesterdayD = localDate(nowSec - 86400, tz);
   const [today, yesterday] = await Promise.all([loadDay(env, todayD), loadDay(env, yesterdayD)]);
   const latest = today[today.length - 1] ?? yesterday[yesterday.length - 1];
-  if (!latest) return false;
-  // The stick is the primary source: while it is fresh it wins outright,
-  // since WAAREE's cloud keeps gaps and lags even when it is up. WAAREE is the
-  // backup once the stick goes quiet, but only while it reports real output:
-  // its updated_at is our poll time, not its data time, so a poll that got
-  // only zeros (cloud gone, or night) always looks newer.
-  const fresh = nowSec - latest.t <= STICK_FRESH_S;
-  if (!fresh && state.live.solar_w > 0 && latest.t <= parseIso(state.live.updated_at)) return false;
+  // A fresh stick wins; a successful cloud poll is the fallback when it is stale.
+  const fresh = !!latest && nowSec - latest.t >= -60 && nowSec - latest.t <= STICK_FRESH_S;
+  const useCloud = !latest || (!fresh && (cloudAvailable || (state.live.solar_w > 0 && latest.t <= parseIso(state.live.updated_at))));
 
   const price = state.plant.price_per_kwh;
-  state.has_meter = false;
-  state.live = { solar_w: fresh ? latest.ac_w : 0, home_w: null, export_w: null, import_w: null, updated_at: mapping.isoFromUnix(latest.t) };
-  if (fresh) state.status = "ok";
+  if (!useCloud && latest) {
+    state.has_meter = false;
+    state.live = { solar_w: fresh ? latest.ac_w : 0, home_w: null, export_w: null, import_w: null, updated_at: mapping.isoFromUnix(latest.t), source: "stick" };
+    if (fresh) state.status = "ok";
+  }
 
   const tPoints = dayCurve(today, tz);
   const yPoints = dayCurve(yesterday, tz);
-  const producedToday = dayProducedWh(today);
-  const producedYesterday = dayProducedWh(yesterday);
-  state.today = {
+  const beforeYesterday = await loadDay(env, localDate(nowSec - 2 * 86400, tz));
+  const estimatedMorning = missingMorningWh(env, today, yesterday, tz);
+  const producedToday = dayProducedWh(today) + estimatedMorning;
+  const producedYesterday = dayProducedWh(yesterday) + missingMorningWh(env, yesterday, beforeYesterday, tz);
+  if (!useCloud) state.today = {
     series: tPoints,
     produced_wh: producedToday,
+    ...(estimatedMorning ? { estimated_morning_wh: estimatedMorning } : {}),
     earned: price !== null ? (producedToday / 1000) * price : null,
     ...peakOf(tPoints),
     vs_yesterday_wh: null,
@@ -260,10 +351,10 @@ export async function overlayStick(env: Env, state: State, nowSec: number): Prom
     exported_wh: null,
     imported_wh: null,
   };
-  if (yPoints.length) {
+  if (yPoints.length && (!useCloud || completeLocalDay(env, yesterday, beforeYesterday, tz))) {
     state.yesterday = { series: yPoints, produced_wh: producedYesterday };
     const cutoff = localHHMM(nowSec, tz);
-    state.today.vs_yesterday_wh = producedToday - mapping.energyUpTo(yPoints, cutoff);
+    state.today.vs_yesterday_wh = state.today.produced_wh - mapping.energyUpTo(yPoints, cutoff);
   }
 
   // Keep the month calendar current: every stored stick day this month fills
@@ -272,14 +363,18 @@ export async function overlayStick(env: Env, state: State, nowSec: number): Prom
   const [ty, tm, td] = mapping.civilFromDays(Math.floor((nowSec + tz * 60) / 86400));
   if (state.month.days.length && state.month.year === ty && state.month.month === tm) {
     const totals = await monthTotals(env, ty, tm);
-    totals.set(td, producedToday);
-    if (yesterdayD.slice(0, 7) === todayD.slice(0, 7) && producedYesterday > 0) totals.set(td - 1, producedYesterday);
-    // Today's cloud figure is stale or missing; overwrite it, not just fill.
-    const d0 = state.month.days.find((d) => d.day === td);
-    if (d0) d0.produced_wh = null;
-    fillMonthDays(state.month, totals);
+    if (!useCloud) totals.set(td, { wh: producedToday, complete: true, minimumWh: 0, estimatedMorningWh: estimatedMorning });
+    reconcileMonthWithLocal(state.month, totals, td);
+
+    // Keep the yearly chart aligned with the corrected current-month
+    // calendar. WAAREE's yearly report can lag far behind the stick-backed
+    // month total even when both are part of the same poll result.
+    if (state.year.year === ty) {
+      const ym = state.year.months.find((entry) => entry.month === tm);
+      if (ym && !ym.not_installed) ym.produced_wh = state.month.total_wh;
+    }
   }
-  return true;
+  return !useCloud;
 }
 
 const LINK_MODES = new Set(["relaying", "down", "off", "unknown"]);

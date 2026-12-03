@@ -19,6 +19,7 @@ import type { Env } from "./env";
 import { isMock, plantOverrides } from "./env";
 import { findOutages, updateEvents } from "./events";
 import { buildForecast, fetchOpenMeteo, mockWeather, panelSetup } from "./forecast";
+import { syncClosedYearMonths } from "./history";
 import * as mapping from "./mapping";
 import { mockPoll, type MockScenario } from "./mock";
 import {
@@ -31,7 +32,7 @@ import {
   type State,
 } from "./model";
 import * as sun from "./sun";
-import { loadLink, overlayStick, stickEnabled } from "./stick";
+import { loadLink, overlayStick, stickEnabled, STICK_FRESH_S } from "./stick";
 
 const HISTORY_INTERVAL_SECONDS = 15 * 60; // "history... only if older than 15 min"
 const YESTERDAY_INTERVAL_SECONDS = 60 * 60; // refreshed hourly
@@ -113,6 +114,7 @@ export async function runPoll(env: Env, nowOverrideParam?: number | null): Promi
     } else if (env.WAAREE_USERNAME && env.WAAREE_PASSWORD_MD5) {
       try {
         newState = await livePoll(env, doHistory, doYesterday, prevHomeW);
+        newState.live.source = "waaree";
       } catch (e) {
         failure = e;
       }
@@ -130,7 +132,7 @@ export async function runPoll(env: Env, nowOverrideParam?: number | null): Promi
 
     const merged = mergeUpdate(prevState, newState, doHistory, doYesterday);
     applyPlantOverrides(merged.plant, env);
-    const fromStick = await overlayStick(env, merged, now);
+    const fromStick = await overlayStick(env, merged, now, !failure && newState.live.source === "waaree");
     merged.waaree_link = await loadLink(env);
     if (failure && !fromStick) {
       await applyError(env, failure);
@@ -138,6 +140,8 @@ export async function runPoll(env: Env, nowOverrideParam?: number | null): Promi
     }
     merged.forecast = await refreshForecast(env, merged, prevState?.forecast ?? null, prevState?.events ?? [], now);
     merged.events = logEvents(merged, prevState?.events ?? []);
+    mapping.syncCurrentProduction(merged);
+    await syncClosedYearMonths(env, merged, prevState, now);
     recomputeStaleness(merged);
     await putState(env, merged);
 
@@ -176,8 +180,12 @@ async function applyError(env: Env, e: unknown): Promise<void> {
 function mergeUpdate(prev: State | null, next: State, doHistory: boolean, doYesterday: boolean): State {
   if (!prev) return next;
   const merged: State = { ...next };
+  const previousTime = parseRfc3339(prev.server_now);
+  const nextTime = parseRfc3339(next.server_now);
+  const sameDay = previousTime !== null && nextTime !== null
+    && fmtDate(mapping.civilToday(previousTime)) === fmtDate(mapping.civilToday(nextTime));
   if (!doHistory) {
-    if (next.today.series.length === 0 && prev.today.series.length > 0) {
+    if (sameDay && next.today.series.length === 0 && prev.today.series.length > 0) {
       merged.today = prev.today;
       merged.today.vs_yesterday_wh = next.today.vs_yesterday_wh ?? prev.today.vs_yesterday_wh;
     }
@@ -188,7 +196,7 @@ function mergeUpdate(prev: State | null, next: State, doHistory: boolean, doYest
   }
   if (!doYesterday && next.yesterday.series.length === 0 && prev.yesterday.series.length > 0) {
     merged.yesterday = prev.yesterday;
-    merged.today.vs_yesterday_wh = merged.today.vs_yesterday_wh ?? prev.today.vs_yesterday_wh;
+    if (sameDay) merged.today.vs_yesterday_wh = merged.today.vs_yesterday_wh ?? prev.today.vs_yesterday_wh;
   }
   return merged;
 }
@@ -285,7 +293,7 @@ function recomputeStaleness(state: State): void {
   if (state.status !== "ok") return;
   const updated = parseRfc3339(state.live.updated_at);
   if (updated === null) return;
-  if (nowSeconds() - updated > STALE_AFTER_SECONDS) {
+  if (nowSeconds() - updated > (state.live.source === "stick" ? STICK_FRESH_S : STALE_AFTER_SECONDS)) {
     state.status = "stale";
   }
 }

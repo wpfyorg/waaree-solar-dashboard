@@ -83,6 +83,7 @@ export interface Live {
   export_w: number | null;
   import_w: number | null;
   updated_at: string;
+  source?: "stick" | "waaree";
 }
 
 export function defaultLive(): Live {
@@ -110,6 +111,7 @@ export interface CurvePoint {
 export interface Today {
   series: CurvePoint[];
   produced_wh: number;
+  estimated_morning_wh?: number;
   earned: number | null;
   peak_w: number;
   peak_at: string;
@@ -175,6 +177,7 @@ export interface Year {
   year: number;
   months: YearMonth[];
   since_install_wh: number;
+  closed_months_checked_at?: string;
 }
 
 export function defaultYear(): Year {
