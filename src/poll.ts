@@ -19,6 +19,7 @@ import type { Env } from "./env";
 import { isMock, plantOverrides } from "./env";
 import { findOutages, updateEvents } from "./events";
 import { buildForecast, fetchOpenMeteo, mockWeather, panelSetup } from "./forecast";
+import { syncClosedYearMonths } from "./history";
 import * as mapping from "./mapping";
 import { mockPoll, type MockScenario } from "./mock";
 import {
@@ -140,6 +141,7 @@ export async function runPoll(env: Env, nowOverrideParam?: number | null): Promi
     merged.forecast = await refreshForecast(env, merged, prevState?.forecast ?? null, prevState?.events ?? [], now);
     merged.events = logEvents(merged, prevState?.events ?? []);
     mapping.syncCurrentProduction(merged);
+    await syncClosedYearMonths(env, merged, prevState, now);
     recomputeStaleness(merged);
     await putState(env, merged);
 

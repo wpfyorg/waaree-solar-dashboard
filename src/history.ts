@@ -19,15 +19,16 @@ import { buildDay, DEFAULT_PR, fetchOpenMeteo, mockWeather, panelSetup } from ".
 import * as mapping from "./mapping";
 import type { CurvePoint, DayWeather, LogEvent, Month, State } from "./model";
 import * as sun from "./sun";
-import { completeLocalDay, dayCurve, dayProducedWh, fillMonthDays, loadDay, localDate, missingMorningWh, monthFromTotals, monthTotals, stickEnabled, tzMin } from "./stick";
+import { dayCurve, loadDay, localDate, localDayYield, monthFromTotals, monthTotals, reconcileDayWh, reconcileMonthWithLocal, stickEnabled, tzMin } from "./stick";
 
 const DAY_CACHE_TTL = 400 * 86400;
 const MONTH_CACHE_TTL = 400 * 86400;
+const CLOSED_MONTHS_INTERVAL = 60 * 60;
 
 export interface DayDetail {
   date: string;
   series: CurvePoint[];
-  produced_wh: number;
+  produced_wh: number | null;
   estimated_morning_wh?: number;
   peak_w: number;
   peak_at: string;
@@ -148,25 +149,27 @@ export async function dayDetail(env: Env, dateParam: string | null): Promise<Day
   }
 
   const key = `day2:${date}`;
-  const stickRecs = stickEnabled(env) ? await loadDay(env, date) : [];
+  const hasStick = stickEnabled(env);
+  const stickRecs = hasStick ? await loadDay(env, date) : [];
   const tz = tzMin(env);
   const first = stickRecs[0];
   const previous = first ? await loadDay(env, localDate(first.t - 86400, tz)) : [];
-  const estimatedMorning = missingMorningWh(env, stickRecs, previous, tz);
-  const localWh = dayProducedWh(stickRecs) + estimatedMorning;
-  const fromStick = stickRecs.length >= 3 || localWh > 0;
-  const complete = completeLocalDay(env, stickRecs, previous, tz);
+  const local = first ? localDayYield(env, stickRecs, previous, tz) : undefined;
+  const fromStick = local && (stickRecs.length >= 3 || local.wh > 0);
   const cached = await env.SOLAR_KV.get(key);
-  if (cached && !complete) {
+  if (cached && !local?.complete) {
     const day = JSON.parse(cached) as DayDetail;
-    if (day.produced_wh > 0 || localWh <= 0) return withAlarms(day, alarms);
+    if (reconcileDayWh(day.produced_wh, local) === day.produced_wh) {
+      if (hasStick && dayNum < todayNum && day.produced_wh === 0) day.produced_wh = null;
+      return withAlarms(day, alarms);
+    }
   }
 
   let series: CurvePoint[];
   let curveWh: number;
   if (fromStick) {
     series = dayCurve(stickRecs, tz);
-    curveWh = localWh;
+    curveWh = local.wh;
   } else if (state && dayNum === todayNum - 1 && state.yesterday.series.length) {
     series = state.yesterday.series;
     curveWh = state.yesterday.produced_wh;
@@ -182,7 +185,7 @@ export async function dayDetail(env: Env, dateParam: string | null): Promise<Day
 
   // Use the same yield as the calendar unless local coverage is complete.
   let counterWh: number | null = null;
-  if (!complete) {
+  if (!local?.complete) {
     try {
       const month = await monthDetail(env, `${y}-${pad(m)}`);
       counterWh = month.days.find((x) => x.day === d)?.produced_wh ?? null;
@@ -190,7 +193,9 @@ export async function dayDetail(env: Env, dateParam: string | null): Promise<Day
       // Fall back to the recorded yield or the curve when no report is available.
     }
   }
-  const producedWh = counterWh === null || (localWh > 0 && counterWh === 0) ? curveWh : counterWh;
+  const resolvedWh = reconcileDayWh(counterWh, local);
+  const unknown = hasStick && dayNum < todayNum && !resolvedWh && !local?.complete;
+  const producedWh = unknown ? null : resolvedWh ?? curveWh;
 
   // What the weather allowed that day, to find cuts in the curve.
   let weather: DayWeather | null = null;
@@ -214,7 +219,7 @@ export async function dayDetail(env: Env, dateParam: string | null): Promise<Day
     date,
     series,
     produced_wh: producedWh,
-    ...(estimatedMorning && producedWh === localWh ? { estimated_morning_wh: estimatedMorning } : {}),
+    ...(local?.estimatedMorningWh && producedWh === local.wh ? { estimated_morning_wh: local.estimatedMorningWh } : {}),
     ...peakOf(series),
     sunrise,
     sunset,
@@ -252,7 +257,11 @@ export async function monthDetail(env: Env, ymParam: string | null): Promise<Mon
   const [ty, tm, td] = todayIst(env, state);
   if (y * 12 + m > ty * 12 + tm) throw new BadRequest("month is in the future");
 
-  const isCurrent = y === ty && m === tm;
+  return resolvedMonth(env, state, y, m, y === ty && m === tm ? td : null);
+}
+
+async function resolvedMonth(env: Env, state: State | null, y: number, m: number, todayDay: number | null): Promise<Month> {
+  const isCurrent = todayDay !== null;
   if (isCurrent && state && state.month.year === y && state.month.month === m && state.month.days.length) {
     return state.month;
   }
@@ -266,7 +275,7 @@ export async function monthDetail(env: Env, ymParam: string | null): Promise<Mon
     const cached = await env.SOLAR_KV.get(key);
     if (cached) {
       const month = JSON.parse(cached) as Month;
-      if (stickEnabled(env)) await applyLocalHistory(env, month);
+      if (stickEnabled(env)) reconcileMonthWithLocal(month, await monthTotals(env, y, m), todayDay);
       return month;
     }
   }
@@ -278,7 +287,7 @@ export async function monthDetail(env: Env, ymParam: string | null): Promise<Mon
   let month: Month;
   try {
     const report = await withClient(env, (c, sid) => c.historyReport(sid, "month", ["generation"], y, m));
-    month = mapping.monthFromReport(report, y, m, isCurrent ? td : null, beforeInstall);
+    month = mapping.monthFromReport(report, y, m, todayDay, beforeInstall);
     // A month is only final once it's over and its data has arrived.
     if (!isCurrent && month.days.length) {
       await env.SOLAR_KV.put(key, JSON.stringify(month), { expirationTtl: MONTH_CACHE_TTL });
@@ -286,16 +295,38 @@ export async function monthDetail(env: Env, ymParam: string | null): Promise<Mon
   } catch (e) {
     // WAAREE unreachable: whatever the stick recorded is better than an error.
     if (!stickEnabled(env)) throw e;
-    const { recorded } = await monthTotals(env, y, m);
-    if (recorded.size === 0) throw e;
-    return monthFromTotals(y, m, isCurrent ? td : null, recorded);
+    const totals = await monthTotals(env, y, m);
+    if (totals.size === 0) throw e;
+    return monthFromTotals(y, m, todayDay, totals);
   }
-  if (stickEnabled(env)) await applyLocalHistory(env, month);
+  if (stickEnabled(env)) reconcileMonthWithLocal(month, await monthTotals(env, y, m), todayDay);
   return month;
 }
 
-async function applyLocalHistory(env: Env, month: Month): Promise<void> {
-  const { recorded, complete } = await monthTotals(env, month.year, month.month);
-  fillMonthDays(month, recorded);
-  fillMonthDays(month, complete, true);
+/** Publish the same closed-month totals as the calendar, without re-reading history every poll. */
+export async function syncClosedYearMonths(env: Env, state: State, previous: State | null, now: number): Promise<void> {
+  if (!stickEnabled(env) || isMock(env)) return;
+  const [y, activeMonth] = mapping.civilToday(now);
+  if (state.year.year !== y) return;
+  const months = state.year.months.filter(entry => !entry.not_installed && entry.month < activeMonth);
+  if (!months.length) return;
+
+  const previousYear = previous?.year.year === y ? previous.year : null;
+  const checkedAt = Date.parse(previousYear?.closed_months_checked_at ?? "") / 1000;
+  const fresh = Number.isFinite(checkedAt) && checkedAt <= now && now - checkedAt < CLOSED_MONTHS_INTERVAL
+    && mapping.civilToday(checkedAt)[1] === activeMonth;
+  for (const entry of months) {
+    const lastKnown = previousYear?.months.find(m => m.month === entry.month);
+    if (lastKnown && Number.isFinite(checkedAt)) entry.produced_wh = lastKnown.produced_wh;
+    if (fresh) continue;
+    try {
+      const month = await resolvedMonth(env, state, y, entry.month, null);
+      if (month.days.length) {
+        entry.produced_wh = month.days.some(d => !d.not_installed && d.produced_wh !== null) ? month.total_wh : null;
+      }
+    } catch {
+      // Keep the last known total and refresh history on the next interval.
+    }
+  }
+  state.year.closed_months_checked_at = fresh ? previousYear!.closed_months_checked_at : mapping.isoFromUnix(now);
 }

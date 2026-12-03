@@ -177,6 +177,7 @@ export interface Year {
   year: number;
   months: YearMonth[];
   since_install_wh: number;
+  closed_months_checked_at?: string;
 }
 
 export function defaultYear(): Year {

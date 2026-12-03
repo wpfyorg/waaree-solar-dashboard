@@ -324,7 +324,7 @@ describe("overlayStick", () => {
     expect(await overlayStick(e, st, nowSec)).toBe(true);
     expect(st.month.days[4]!.produced_wh).toBeGreaterThan(3000); // Oct 5, from the stick
     expect(st.month.days[3]!.produced_wh).toBe(1100);
-    expect(st.month.days[5]!.produced_wh).toBe(0); // Oct 6: no stick data, stays 0
+    expect(st.month.days[5]!.produced_wh).toBeNull(); // Oct 6: no confirmed total
     expect(st.month.total_wh).toBe(1100 + st.month.days[4]!.produced_wh! + st.month.days[7]!.produced_wh!);
   });
 

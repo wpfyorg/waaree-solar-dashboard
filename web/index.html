@@ -364,6 +364,7 @@ button:active:not(:disabled) { transform: scale(0.97); }
   .cal-day { padding: 4px 5px; }
   .cal-day .v { font-size: 12px; }
 }
+.cal-day.unknown { background: transparent; color: var(--ink-soft); }
 
 /* year production curve */
 .year-chart { width: 100%; max-width: 720px; min-width: 0; height: 240px; position: relative; }
@@ -1460,17 +1461,23 @@ function renderCalendar() {
   for (let i = 0; i < firstDow; i++) cellsHtml += '<div></div>';
   const maxWh = Math.max(1, ...days.map(d => d.produced_wh || 0));
   const openDate = $('day-dialog').open ? dayDate : null;
+  const today = todayIso();
   for (const d of days) {
     const isToday = isCurrent && d.day === now.getUTCDate();
     if (d.not_installed) {
       cellsHtml += `<div class="cal-day not-installed empty-mist"><div class="d">${d.day}</div></div>`;
       continue;
     }
+    const date = `${vy}-${pad2(vm)}-${pad2(d.day)}`;
     if (d.produced_wh == null) {
-      cellsHtml += `<div class="cal-day empty-mist${isToday ? ' today' : ''}"><div class="d">${d.day}</div></div>`;
+      if (date < today) {
+        const tip = `${MONTH_NAMES[vm-1]} ${d.day}: no confirmed generation total`;
+        cellsHtml += `<button type="button" class="cal-day empty-mist unknown${date === openDate ? ' selected' : ''}" data-date="${date}" data-tip="${tip}" aria-haspopup="dialog" aria-label="${tip}. Show available readings."><span class="d">${d.day}</span><span class="v">–</span></button>`;
+      } else {
+        cellsHtml += `<div class="cal-day empty-mist${isToday ? ' today' : ''}"><div class="d">${d.day}</div></div>`;
+      }
       continue;
     }
-    const date = `${vy}-${pad2(vm)}-${pad2(d.day)}`;
     const t = d.produced_wh / maxWh;
     const bg = mixColor(t);
     const energy = fmtEnergy(d.produced_wh);
@@ -1481,8 +1488,9 @@ function renderCalendar() {
   setGrid(cellsHtml);
 
   const stats = [];
-  stats.push({ figure: html(fmtEnergy(month.total_wh || 0)), label: isCurrent ? 'so far this month' : `made in ${mName}` });
-  if (state.plant.price_per_kwh) {
+  const hasTotals = days.some(d => d.produced_wh != null);
+  stats.push({ figure: hasTotals ? html(fmtEnergy(month.total_wh)) : '–', label: hasTotals ? (isCurrent ? 'so far this month' : `made in ${mName}`) : 'no confirmed generation for this month' });
+  if (hasTotals && state.plant.price_per_kwh) {
     stats.push({ figure: fmtCurrency((month.total_wh || 0) / 1000 * state.plant.price_per_kwh), label: isCurrent ? 'worth so far this month' : `worth in ${mName}` });
   }
   // Average over finished days only — today's partial total would drag it down.
@@ -1506,7 +1514,9 @@ function renderYear() {
   $('year-head').textContent = String(state.year.year || now.getUTCFullYear());
   const months = (state.year.months || []).map(m => {
     const detail = monthCache.get(ymKey(state.year.year, m.month));
-    return detail && !m.not_installed ? { ...m, produced_wh: detail.total_wh } : m;
+    if (!detail || m.not_installed) return m;
+    const known = detail.days.some(d => !d.not_installed && d.produced_wh != null);
+    return { ...m, produced_wh: known ? detail.total_wh : null };
   });
   const curMonth = state.month.month || (now.getUTCMonth() + 1);
   const [vy, vm] = viewYm || curYm();
@@ -1548,10 +1558,10 @@ function renderYear() {
   const stats = [];
   stats.push({
     figure: html(fmtEnergy(yearTotalWh)),
-    label: `so far in ${state.year.year || now.getUTCFullYear()}`,
+    label: `recorded in ${state.year.year || now.getUTCFullYear()}`,
   });
   if (state.plant.price_per_kwh) {
-    stats.push({ figure: fmtCurrency(yearTotalWh / 1000 * state.plant.price_per_kwh), label: 'worth so far this year' });
+    stats.push({ figure: fmtCurrency(yearTotalWh / 1000 * state.plant.price_per_kwh), label: 'worth of recorded production' });
   }
   $('year-stats').innerHTML = stats.map(s => `<div class="stat"><div class="figure">${s.figure}</div><div class="label">${s.label}</div></div>`).join('');
 }
@@ -1817,8 +1827,9 @@ function renderDay() {
   }
 
   const price = state.plant.price_per_kwh;
-  const cells = [{ figure: html(fmtEnergy(data.produced_wh)), label: isToday ? 'made so far' : 'made' }];
-  if (price) cells.push({ figure: fmtCurrency(data.produced_wh / 1000 * price), label: 'worth' });
+  const totalKnown = data.produced_wh != null;
+  const cells = [{ figure: totalKnown ? html(fmtEnergy(data.produced_wh)) : '–', label: totalKnown ? (isToday ? 'made so far' : 'made') : 'generation total unavailable' }];
+  if (price && totalKnown) cells.push({ figure: fmtCurrency(data.produced_wh / 1000 * price), label: 'worth' });
   cells.push({ figure: data.peak_w ? html(fmtPower(data.peak_w)) : '–', label: data.peak_at ? `peak at ${to12h(data.peak_at)}` : 'peak' });
   const missed = (data.events || []).reduce((a, e) => a + (e.kind !== 'alarm' && e.lost_wh ? e.lost_wh : 0), 0);
   if (missed >= 100) cells.push({ figure: html(fmtEnergy(missed)), label: 'missed to outages' });

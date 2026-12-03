@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { dayDetail, monthDetail } from '../src/history';
+import { dayDetail, monthDetail, syncClosedYearMonths } from '../src/history';
+import { unconfiguredState } from '../src/model';
 
 const dayStart = Date.UTC(2025, 9, 6, 18, 30) / 1000;
 function samples(endHour = 18) {
@@ -47,9 +48,49 @@ describe('cached history source priority', () => {
     expect((await dayDetail(env, '2025-10-07')).produced_wh).toBe(99000);
   });
 
-  it('keeps zero for a day without observed production', async () => {
-    const env = setup(samples(12).map(r => ({ ...r, ac_w: 0, life_wh: 500000 })), 0);
-    expect((await dayDetail(env, '2025-10-07')).produced_wh).toBe(0);
-    expect((await monthDetail(env, '2025-10')).total_wh).toBe(0);
+  it.each([12, 18])('distinguishes an unconfirmed zero from complete zero readings (last hour: %s)', async (lastHour) => {
+    const env = setup(samples(lastHour).map(r => ({ ...r, ac_w: 0, life_wh: 500000 })), 0);
+    const confirmed = lastHour === 18 ? 0 : null;
+    expect((await dayDetail(env, '2025-10-07')).produced_wh).toBe(confirmed);
+    const month = await monthDetail(env, '2025-10');
+    expect(month.days[0].produced_wh).toBe(confirmed);
+    expect(month.total_wh).toBe(0);
+  });
+
+  it('uses a larger validated inverter reading when the cloud only has part of the day', async () => {
+    const records = samples().filter((_, i) => i < 36 || i > 39);
+    const env = setup(records, 6000);
+    expect((await dayDetail(env, '2025-10-07')).produced_wh).toBe(12000);
+    expect((await monthDetail(env, '2025-10')).total_wh).toBe(12000);
+  });
+
+  it('keeps positive cloud totals when the incomplete local curve lacks a valid counter', async () => {
+    const records = samples().filter((_, i) => i < 36 || i > 39).map(r => ({ ...r, life_wh: 0 }));
+    const env = setup(records, 6000, false);
+    expect((await dayDetail(env, '2025-10-07')).produced_wh).toBe(6000);
+    expect((await monthDetail(env, '2025-10')).total_wh).toBe(6000);
+  });
+
+  it('rolls up closed months on first load and preserves them across fresh cloud polls', async () => {
+    const now = Date.parse('2025-11-01T08:00:00Z') / 1000;
+    const freshYear = () => {
+      const state = unconfiguredState('2025-11-01T08:00:00Z');
+      state.year = { year: 2025, months: [
+        { month: 9, produced_wh: null, not_installed: true },
+        { month: 10, produced_wh: 0, not_installed: false },
+        { month: 11, produced_wh: 2000, not_installed: false },
+        { month: 12, produced_wh: null, not_installed: false },
+      ], since_install_wh: 0 };
+      return state;
+    };
+    const env = setup(samples(), 0);
+    const old = freshYear();
+    await syncClosedYearMonths(env, old, null, now);
+    expect(old.year.months.map(m => m.produced_wh)).toEqual([null, 12000, 2000, null]);
+
+    const next = freshYear();
+    await syncClosedYearMonths(env, next, old, now + 300);
+    expect(next.year.months).toEqual(old.year.months);
+    expect(next.year.closed_months_checked_at).toBe(old.year.closed_months_checked_at);
   });
 });

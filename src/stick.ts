@@ -120,7 +120,12 @@ export function dayCurve(recs: StickRecord[], tz: number): CurvePoint[] {
  * trapezoid over the samples backs it up when the counter is missing or
  * the day's first samples were lost. */
 export function dayProducedWh(recs: StickRecord[]): number {
-  if (recs.length === 0) return 0;
+  const energy = dayEnergy(recs);
+  return energy.counterWh ?? energy.sampledWh;
+}
+
+function dayEnergy(recs: StickRecord[]): { sampledWh: number; counterWh: number | null } {
+  if (recs.length === 0) return { sampledWh: 0, counterWh: null };
   let integ = 0;
   for (let i = 1; i < recs.length; i++) {
     const dt = recs[i]!.t - recs[i - 1]!.t;
@@ -133,7 +138,8 @@ export function dayProducedWh(recs: StickRecord[]): number {
   // far below the integral (reset / lost first samples) or far above it
   // (stale/backlog record mapped into this day after a clock change).
   const counterMax = Math.max(integ * 2, integ + 2000);
-  return counter > 0 && counter >= integ * 0.5 && counter <= counterMax ? counter : integ;
+  const counterWh = counter > 0 && counter >= integ * 0.5 && counter <= counterMax ? counter : null;
+  return { sampledWh: integ, counterWh };
 }
 
 /** Counter energy before the first sample, when the prior day ended at zero
@@ -170,6 +176,34 @@ export function completeLocalDay(env: Env, records: StickRecord[], previous: Sti
   if (minutes(localHHMM(last.t, tz)) < minutes(times.sunset) - 30) return false;
   if (minutes(localHHMM(first.t, tz)) > minutes(times.sunrise) + 60 && !missingMorningWh(env, records, previous, tz)) return false;
   return records.every((r, i) => !i || (r.t > records[i - 1]!.t && r.t - records[i - 1]!.t <= MAX_GAP_S));
+}
+
+interface LocalDayYield {
+  wh: number;
+  minimumWh: number;
+  estimatedMorningWh: number;
+  complete: boolean;
+}
+
+export function localDayYield(env: Env, records: StickRecord[], previous: StickRecord[], tz: number): LocalDayYield {
+  const energy = dayEnergy(records);
+  const estimatedMorningWh = missingMorningWh(env, records, previous, tz);
+  const counterWh = energy.counterWh !== null && records.every((r, i) => !i || r.life_wh >= records[i - 1]!.life_wh)
+    ? energy.counterWh : 0;
+  return {
+    wh: (energy.counterWh ?? energy.sampledWh) + estimatedMorningWh,
+    minimumWh: counterWh + estimatedMorningWh,
+    estimatedMorningWh,
+    complete: completeLocalDay(env, records, previous, tz),
+  };
+}
+
+/** Partial telemetry can fill a missing total or disprove a smaller cloud reading. */
+export function reconcileDayWh(cloudWh: number | null, local: LocalDayYield | undefined): number | null {
+  if (local?.complete || (local && local.wh > 0 && !cloudWh)) return local.wh;
+  // Ignore differences smaller than half the inverter counter's 100 Wh step.
+  if (local && cloudWh !== null && local.minimumWh > cloudWh + 50) return local.minimumWh;
+  return cloudWh;
 }
 
 function peakOf(points: CurvePoint[]): { peak_w: number; peak_at: string } {
@@ -217,11 +251,11 @@ function parseIso(s: string): number {
 
 /** Month with the given days' totals filled from the stick where `month`
  * has nothing; unfilled days keep their value. Returns true if it changed. */
-export function fillMonthDays(month: Month, totals: Map<number, number>, preferLocal = false): boolean {
+export function fillMonthDays(month: Month, totals: Map<number, number | null>, preferLocal = false): boolean {
   let changed = false;
   for (const d of month.days) {
     const wh = totals.get(d.day);
-    if (wh !== undefined && (wh > 0 || preferLocal) && !d.not_installed && (preferLocal || !(d.produced_wh && d.produced_wh > 0)) && d.produced_wh !== wh) {
+    if (wh !== undefined && (preferLocal || (wh !== null && wh > 0)) && !d.not_installed && (preferLocal || !(d.produced_wh && d.produced_wh > 0)) && d.produced_wh !== wh) {
       d.produced_wh = wh;
       changed = true;
     }
@@ -235,35 +269,42 @@ export function fillMonthDays(month: Month, totals: Map<number, number>, preferL
   return changed;
 }
 
-/** A partial day can fill an empty cloud total. A complete day can replace it. */
-export async function monthTotals(env: Env, y: number, m: number): Promise<{
-  recorded: Map<number, number>;
-  complete: Map<number, number>;
-}> {
+/** One read per day supplies both confirmed counters and curve fallbacks. */
+export async function monthTotals(env: Env, y: number, m: number): Promise<Map<number, LocalDayYield>> {
   const n = mapping.daysFromCivil(m === 12 ? y + 1 : y, m === 12 ? 1 : m + 1, 1) - mapping.daysFromCivil(y, m, 1);
   const days = Array.from({ length: n }, (_, i) => i + 1);
   const lists = await Promise.all(days.map((d) => loadDay(env, `${String(y).padStart(4, "0")}-${pad(m)}-${pad(d)}`)));
-  const recorded = new Map<number, number>();
-  const complete = new Map<number, number>();
+  const totals = new Map<number, LocalDayYield>();
   const tz = tzMin(env);
   const prevDate = localDate(mapping.daysFromCivil(y, m, 1) * 86400 - tz * 60 - 1, tz);
   const prevMonthLast = await loadDay(env, prevDate);
   lists.forEach((records, i) => {
     if (!records.length) return;
     const previous = i ? lists[i - 1]! : prevMonthLast;
-    const wh = dayProducedWh(records) + missingMorningWh(env, records, previous, tz);
-    recorded.set(days[i]!, wh);
-    if (completeLocalDay(env, records, previous, tz)) complete.set(days[i]!, wh);
+    totals.set(days[i]!, localDayYield(env, records, previous, tz));
   });
-  return { recorded, complete };
+  return totals;
 }
 
-export function monthFromTotals(y: number, m: number, todayDay: number | null, totals: Map<number, number>): Month {
+export function reconcileMonthWithLocal(month: Month, totals: Map<number, LocalDayYield>, todayDay: number | null): void {
+  const selected = new Map<number, number | null>();
+  for (const day of month.days) {
+    if (day.not_installed || (todayDay !== null && day.day > todayDay)) continue;
+    const local = totals.get(day.day);
+    const wh = reconcileDayWh(day.produced_wh, local);
+    // An empty historical cloud counter does not establish a measured zero.
+    const resolvedWh = wh === 0 && day.day !== todayDay && !local?.complete ? null : wh;
+    if (resolvedWh !== day.produced_wh) selected.set(day.day, resolvedWh);
+  }
+  fillMonthDays(month, selected, true);
+}
+
+export function monthFromTotals(y: number, m: number, todayDay: number | null, totals: Map<number, LocalDayYield>): Month {
   const n = mapping.daysFromCivil(m === 12 ? y + 1 : y, m === 12 ? 1 : m + 1, 1) - mapping.daysFromCivil(y, m, 1);
   const days: MonthDay[] = [];
   for (let d = 1; d <= n; d++) {
     const future = todayDay !== null && d > todayDay;
-    days.push({ day: d, produced_wh: future ? null : (totals.get(d) ?? 0), not_installed: false });
+    days.push({ day: d, produced_wh: future ? null : reconcileDayWh(null, totals.get(d)), not_installed: false });
   }
   const month: Month = { month: m, year: y, days, total_wh: 0, best_day: null };
   month.total_wh = days.reduce((a, d) => a + (d.produced_wh ?? 0), 0);
@@ -321,18 +362,9 @@ export async function overlayStick(env: Env, state: State, nowSec: number, cloud
   // read budget), and today's figure always comes from the stick.
   const [ty, tm, td] = mapping.civilFromDays(Math.floor((nowSec + tz * 60) / 86400));
   if (state.month.days.length && state.month.year === ty && state.month.month === tm) {
-    const { recorded, complete } = await monthTotals(env, ty, tm);
-    fillMonthDays(state.month, recorded);
-    if (!useCloud) {
-      complete.set(td, producedToday);
-      const d0 = state.month.days.find((d) => d.day === td);
-      if (d0) d0.produced_wh = null;
-    }
-    if (yesterdayD.slice(0, 7) === todayD.slice(0, 7) && complete.has(td - 1)) {
-      const d1 = state.month.days.find((d) => d.day === td - 1);
-      if (d1) d1.produced_wh = null;
-    }
-    fillMonthDays(state.month, complete, true);
+    const totals = await monthTotals(env, ty, tm);
+    if (!useCloud) totals.set(td, { wh: producedToday, complete: true, minimumWh: 0, estimatedMorningWh: estimatedMorning });
+    reconcileMonthWithLocal(state.month, totals, td);
 
     // Keep the yearly chart aligned with the corrected current-month
     // calendar. WAAREE's yearly report can lag far behind the stick-backed
