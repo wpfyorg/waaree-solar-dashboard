@@ -235,19 +235,27 @@ export function fillMonthDays(month: Month, totals: Map<number, number>, preferL
   return changed;
 }
 
-/** Day totals for a month, from whatever stick days are stored. */
-export async function monthTotals(env: Env, y: number, m: number, completeOnly = false): Promise<Map<number, number>> {
+/** A partial day can fill an empty cloud total. A complete day can replace it. */
+export async function monthTotals(env: Env, y: number, m: number): Promise<{
+  recorded: Map<number, number>;
+  complete: Map<number, number>;
+}> {
   const n = mapping.daysFromCivil(m === 12 ? y + 1 : y, m === 12 ? 1 : m + 1, 1) - mapping.daysFromCivil(y, m, 1);
   const days = Array.from({ length: n }, (_, i) => i + 1);
   const lists = await Promise.all(days.map((d) => loadDay(env, `${String(y).padStart(4, "0")}-${pad(m)}-${pad(d)}`)));
-  const out = new Map<number, number>();
-  const prevDate = localDate(mapping.daysFromCivil(y, m, 1) * 86400 - tzMin(env) * 60 - 1, tzMin(env));
+  const recorded = new Map<number, number>();
+  const complete = new Map<number, number>();
+  const tz = tzMin(env);
+  const prevDate = localDate(mapping.daysFromCivil(y, m, 1) * 86400 - tz * 60 - 1, tz);
   const prevMonthLast = await loadDay(env, prevDate);
-  lists.forEach((l, i) => {
+  lists.forEach((records, i) => {
+    if (!records.length) return;
     const previous = i ? lists[i - 1]! : prevMonthLast;
-    if (l.length && (!completeOnly || completeLocalDay(env, l, previous, tzMin(env)))) out.set(days[i]!, dayProducedWh(l) + missingMorningWh(env, l, previous, tzMin(env)));
+    const wh = dayProducedWh(records) + missingMorningWh(env, records, previous, tz);
+    recorded.set(days[i]!, wh);
+    if (completeLocalDay(env, records, previous, tz)) complete.set(days[i]!, wh);
   });
-  return out;
+  return { recorded, complete };
 }
 
 export function monthFromTotals(y: number, m: number, todayDay: number | null, totals: Map<number, number>): Month {
@@ -313,18 +321,18 @@ export async function overlayStick(env: Env, state: State, nowSec: number, cloud
   // read budget), and today's figure always comes from the stick.
   const [ty, tm, td] = mapping.civilFromDays(Math.floor((nowSec + tz * 60) / 86400));
   if (state.month.days.length && state.month.year === ty && state.month.month === tm) {
-    const totals = await monthTotals(env, ty, tm, true);
-    fillMonthDays(state.month, await monthTotals(env, ty, tm));
+    const { recorded, complete } = await monthTotals(env, ty, tm);
+    fillMonthDays(state.month, recorded);
     if (!useCloud) {
-      totals.set(td, producedToday);
+      complete.set(td, producedToday);
       const d0 = state.month.days.find((d) => d.day === td);
       if (d0) d0.produced_wh = null;
     }
-    if (yesterdayD.slice(0, 7) === todayD.slice(0, 7) && totals.has(td - 1)) {
+    if (yesterdayD.slice(0, 7) === todayD.slice(0, 7) && complete.has(td - 1)) {
       const d1 = state.month.days.find((d) => d.day === td - 1);
       if (d1) d1.produced_wh = null;
     }
-    fillMonthDays(state.month, totals, true);
+    fillMonthDays(state.month, complete, true);
 
     // Keep the yearly chart aligned with the corrected current-month
     // calendar. WAAREE's yearly report can lag far behind the stick-backed

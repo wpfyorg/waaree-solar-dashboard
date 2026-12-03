@@ -535,7 +535,7 @@ button:active:not(:disabled) { transform: scale(0.97); }
                 <span><i class="made"></i><span id="legend-generated">generated</span></span>
                 <span id="legend-forecast" hidden><i class="fc"></i>forecast</span>
                 <span id="legend-clear" hidden><i class="clear"></i>clear sky</span>
-                <span id="legend-estimate" hidden><i class="fc"></i>estimated morning output</span>
+                <span id="legend-estimate" hidden><i class="fc"></i><span id="legend-estimate-label">estimated morning output</span></span>
                 <span id="legend-yesterday" hidden><i class="prior"></i>yesterday</span>
               </div>
               <div class="view-toggle" id="view-toggle" role="group" aria-label="Chart view" style="display:none">
@@ -1223,10 +1223,14 @@ function drawArc(isNight) {
     : series.filter(p => p[0] >= sunriseMin && p[0] <= Math.min(nowMin, sunsetMin));
   const pathPts = todayPts.map(p => [x(p[0]), y(p[1])]);
 
-  const estimate = illustrativeMorning(sunriseMin, todayPts[0], state.today.estimated_morning_wh, capKw);
+  const estimatedMorningWh = state.today.estimated_morning_wh || 0;
+  const estimate = illustrativeMorning(sunriseMin, todayPts[0], estimatedMorningWh, capKw);
   const estXY = estimate.map(p => [x(p[0]), y(p[1])]);
   $('estimate-path').setAttribute('d', !hourly && estXY.length ? 'M ' + estXY.map(p => p.join(',')).join(' L ') : '');
-  $('legend-estimate').hidden = hourly || estXY.length === 0;
+  $('legend-estimate').hidden = hourly ? !estimatedMorningWh : estXY.length === 0;
+  $('legend-estimate-label').textContent = hourly && estimatedMorningWh
+    ? `${fmtKwh(estimatedMorningWh)} estimated before readings`
+    : 'estimated morning output';
 
   // Clear sky: the whole day, as the ceiling today could have reached.
   const clearXY = fcPts.filter(p => p[0] >= sunriseMin && p[0] <= sunsetMin).map(p => [x(p[0]), y(p[2])]);
@@ -1261,7 +1265,7 @@ function drawArc(isNight) {
   // same y-scale (and the inverter-limit line) still applies.
   let hours = [];
   if (hourly) {
-    const act = hourlyActualWh(todayPts, sunriseMin, state.today.produced_wh);
+    const act = hourlyActualWh(todayPts, sunriseMin, Math.max(0, state.today.produced_wh - estimatedMorningWh));
     const nowH = Math.floor(nowMin / 60);
     for (let h = Math.floor(sunriseMin / 60); h * 60 < sunsetMin; h++) {
       let fcWh = 0, clearWh = 0;
@@ -1500,7 +1504,10 @@ function mixColor(t) {
 function renderYear() {
   const now = istNow();
   $('year-head').textContent = String(state.year.year || now.getUTCFullYear());
-  const months = state.year.months || [];
+  const months = (state.year.months || []).map(m => {
+    const detail = monthCache.get(ymKey(state.year.year, m.month));
+    return detail && !m.not_installed ? { ...m, produced_wh: detail.total_wh } : m;
+  });
   const curMonth = state.month.month || (now.getUTCMonth() + 1);
   const [vy, vm] = viewYm || curYm();
   const viewingMonth = (state.year.year === vy) ? vm : null;
@@ -1530,8 +1537,7 @@ function renderYear() {
   const labels = Array.from({ length: 12 }, (_, i) => `<text class="axis" x="${x(i + 1)}" y="${H - 8}" text-anchor="middle">${MONTH_NAMES[i]}</text>`).join('');
   const hitW = Math.max(16, (W - PAD_L - PAD_R) / 11);
   const hits = months.filter(m => m.produced_wh != null && !m.not_installed).map(m => {
-    const kwh = fmtIN(0).format(m.produced_wh / 1000);
-    const tip = `${MONTH_NAMES[m.month-1]} ${state.year.year}: ${kwh} kWh`;
+    const tip = `${MONTH_NAMES[m.month-1]} ${state.year.year}: ${fmtKwh(m.produced_wh)}`;
     const cls = m.month === viewingMonth ? ' viewing' : (m.month === curMonth ? ' current' : '');
     return `<g class="year-month${cls}" data-ym="${ymKey(state.year.year, m.month)}" data-tip="${tip}" role="button" tabindex="0" aria-label="${tip}. Show this month."><rect class="year-hit" x="${x(m.month) - hitW / 2}" y="${PAD_T}" width="${hitW}" height="${H - PAD_T - PAD_B}"/><circle class="year-point" cx="${x(m.month)}" cy="${y(m.produced_wh / 1000)}" r="4.5"/></g>`;
   }).join('');

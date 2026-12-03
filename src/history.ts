@@ -149,18 +149,24 @@ export async function dayDetail(env: Env, dateParam: string | null): Promise<Day
 
   const key = `day2:${date}`;
   const stickRecs = stickEnabled(env) ? await loadDay(env, date) : [];
-  const fromStick = stickRecs.length >= 3;
-  const previous = fromStick ? await loadDay(env, localDate(stickRecs[0]!.t - 86400, tzMin(env))) : [];
+  const tz = tzMin(env);
+  const first = stickRecs[0];
+  const previous = first ? await loadDay(env, localDate(first.t - 86400, tz)) : [];
+  const estimatedMorning = missingMorningWh(env, stickRecs, previous, tz);
+  const localWh = dayProducedWh(stickRecs) + estimatedMorning;
+  const fromStick = stickRecs.length >= 3 || localWh > 0;
+  const complete = completeLocalDay(env, stickRecs, previous, tz);
   const cached = await env.SOLAR_KV.get(key);
-  if (cached && !completeLocalDay(env, stickRecs, previous, tzMin(env))) return withAlarms(JSON.parse(cached) as DayDetail, alarms);
+  if (cached && !complete) {
+    const day = JSON.parse(cached) as DayDetail;
+    if (day.produced_wh > 0 || localWh <= 0) return withAlarms(day, alarms);
+  }
 
   let series: CurvePoint[];
   let curveWh: number;
-  let estimatedMorning = 0;
   if (fromStick) {
-    series = dayCurve(stickRecs, tzMin(env));
-    estimatedMorning = missingMorningWh(env, stickRecs, previous, tzMin(env));
-    curveWh = dayProducedWh(stickRecs) + estimatedMorning;
+    series = dayCurve(stickRecs, tz);
+    curveWh = localWh;
   } else if (state && dayNum === todayNum - 1 && state.yesterday.series.length) {
     series = state.yesterday.series;
     curveWh = state.yesterday.produced_wh;
@@ -174,16 +180,17 @@ export async function dayDetail(env: Env, dateParam: string | null): Promise<Day
     curveWh = curve.produced_wh;
   }
 
-  // The day's total from WAAREE's energy counter (what the calendar shows),
-  // not the curve's DC integral; see mapping.ts.
+  // Use the same yield as the calendar unless local coverage is complete.
   let counterWh: number | null = null;
-  try {
-    if (fromStick) throw new Error("stick day");
-    const month = await monthDetail(env, `${y}-${pad(m)}`);
-    counterWh = month.days.find((x) => x.day === d)?.produced_wh ?? null;
-  } catch {
-    // fall back to the curve
+  if (!complete) {
+    try {
+      const month = await monthDetail(env, `${y}-${pad(m)}`);
+      counterWh = month.days.find((x) => x.day === d)?.produced_wh ?? null;
+    } catch {
+      // Fall back to the recorded yield or the curve when no report is available.
+    }
   }
+  const producedWh = counterWh === null || (localWh > 0 && counterWh === 0) ? curveWh : counterWh;
 
   // What the weather allowed that day, to find cuts in the curve.
   let weather: DayWeather | null = null;
@@ -206,8 +213,8 @@ export async function dayDetail(env: Env, dateParam: string | null): Promise<Day
   const detail: DayDetail = {
     date,
     series,
-    produced_wh: counterWh ?? curveWh,
-    ...(estimatedMorning ? { estimated_morning_wh: estimatedMorning } : {}),
+    produced_wh: producedWh,
+    ...(estimatedMorning && producedWh === localWh ? { estimated_morning_wh: estimatedMorning } : {}),
     ...peakOf(series),
     sunrise,
     sunset,
@@ -215,7 +222,7 @@ export async function dayDetail(env: Env, dateParam: string | null): Promise<Day
     events,
   };
   // Cache a finished day once everything it needs has arrived.
-  if (dayNum < todayNum && weatherOk && counterWh !== null && !isMock(env)) {
+  if (dayNum < todayNum && weatherOk && counterWh !== null && !fromStick && !isMock(env)) {
     await env.SOLAR_KV.put(key, JSON.stringify(detail), { expirationTtl: DAY_CACHE_TTL });
   }
   return withAlarms(detail, alarms);
@@ -259,7 +266,7 @@ export async function monthDetail(env: Env, ymParam: string | null): Promise<Mon
     const cached = await env.SOLAR_KV.get(key);
     if (cached) {
       const month = JSON.parse(cached) as Month;
-      if (stickEnabled(env)) fillMonthDays(month, await monthTotals(env, y, m, true), true);
+      if (stickEnabled(env)) await applyLocalHistory(env, month);
       return month;
     }
   }
@@ -279,15 +286,16 @@ export async function monthDetail(env: Env, ymParam: string | null): Promise<Mon
   } catch (e) {
     // WAAREE unreachable: whatever the stick recorded is better than an error.
     if (!stickEnabled(env)) throw e;
-    const totals = await monthTotals(env, y, m);
-    if (totals.size === 0) throw e;
-    return monthFromTotals(y, m, isCurrent ? td : null, totals);
+    const { recorded } = await monthTotals(env, y, m);
+    if (recorded.size === 0) throw e;
+    return monthFromTotals(y, m, isCurrent ? td : null, recorded);
   }
-  // Days the cloud has nothing for (it went quiet) come from the stick. Not
-  // cached above, so this never freezes a half-filled month.
-  if (stickEnabled(env) && month.days.some((x) => !x.not_installed && !x.produced_wh)) {
-    fillMonthDays(month, await monthTotals(env, y, m));
-  }
-  if (stickEnabled(env)) fillMonthDays(month, await monthTotals(env, y, m, true), true);
+  if (stickEnabled(env)) await applyLocalHistory(env, month);
   return month;
+}
+
+async function applyLocalHistory(env: Env, month: Month): Promise<void> {
+  const { recorded, complete } = await monthTotals(env, month.year, month.month);
+  fillMonthDays(month, recorded);
+  fillMonthDays(month, complete, true);
 }
