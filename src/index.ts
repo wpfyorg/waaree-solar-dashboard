@@ -17,8 +17,9 @@ import {
 import type { Env } from "./env";
 import { BadRequest, dayDetail, monthDetail } from "./history";
 import { handleIngest } from "./ingest";
+import { syncCurrentProduction } from "./mapping";
 import { claimPollLock, runPoll } from "./poll";
-import { serializeState, unconfiguredState } from "./model";
+import { serializeState, unconfiguredState, type State } from "./model";
 
 const PUBLIC_PATHS = new Set(["/login", "/manifest.webmanifest", "/sw.js", "/font.woff2"]);
 
@@ -152,7 +153,7 @@ const STALE_REFRESH_SECONDS = 6 * 60;
 
 async function handleApiState(env: Env, ctx: ExecutionContext): Promise<Response> {
   const raw = await env.SOLAR_KV.get("state");
-  const state = raw ? JSON.parse(raw) : null;
+  const state = raw ? (JSON.parse(raw) as State) : null;
 
   if (!state) {
     // Nothing polled yet: kick a poll and return `unconfigured`-shaped data
@@ -168,6 +169,7 @@ async function handleApiState(env: Env, ctx: ExecutionContext): Promise<Response
     ctx.waitUntil(triggerPollIfNeeded(env));
   }
 
+  syncCurrentProduction(state);
   return jsonResponse(state);
 }
 

@@ -45,13 +45,17 @@ function pad(n: number, w = 2): string {
   return String(n).padStart(w, "0");
 }
 
-function todayIst(): [number, number, number] {
-  return mapping.civilToday(Math.floor(Date.now() / 1000));
+function todayIst(env: Env, state: State | null): [number, number, number] {
+  const mockNow = isMock(env) && state ? Date.parse(state.server_now) : NaN;
+  return mapping.civilToday(Math.floor((Number.isFinite(mockNow) ? mockNow : Date.now()) / 1000));
 }
 
 async function getState(env: Env): Promise<State | null> {
   const raw = await env.SOLAR_KV.get("state");
-  return raw ? (JSON.parse(raw) as State) : null;
+  if (!raw) return null;
+  const state = JSON.parse(raw) as State;
+  mapping.syncCurrentProduction(state);
+  return state;
 }
 
 function installDate(state: State | null): [number, number, number] | null {
@@ -105,7 +109,8 @@ function parseYm(s: string | null): [number, number] {
 export async function dayDetail(env: Env, dateParam: string | null): Promise<DayDetail> {
   const [y, m, d] = parseDate(dateParam);
   const date = `${y}-${pad(m)}-${pad(d)}`;
-  const [ty, tm, td] = todayIst();
+  const state = await getState(env);
+  const [ty, tm, td] = todayIst(env, state);
   const dayNum = mapping.daysFromCivil(y, m, d);
   const todayNum = mapping.daysFromCivil(ty, tm, td);
   if (dayNum > todayNum) throw new BadRequest("date is in the future");
@@ -113,7 +118,6 @@ export async function dayDetail(env: Env, dateParam: string | null): Promise<Day
   const lat = parseFloat(env.LAT) || sun.DEFAULT_LAT;
   const lon = parseFloat(env.LON) || sun.DEFAULT_LON;
   const { sunrise, sunset } = sun.sunTimes(lat, lon, y, m, d);
-  const state = await getState(env);
   // Alarms only exist in the kept log; everything else is worked out below.
   const alarms = (state?.events ?? []).filter((e) => e.date === date && e.kind === "alarm");
   const empty = { series: [], produced_wh: 0, peak_w: 0, peak_at: "", sunrise, sunset, weather: null, events: [] };
@@ -122,7 +126,9 @@ export async function dayDetail(env: Env, dateParam: string | null): Promise<Day
   if (inst && dayNum < mapping.daysFromCivil(...inst)) return { date, ...empty };
 
   // Today is live: the polled state already has its curve, log and forecast.
-  if (state && dayNum === todayNum && state.today.series.length) {
+  const stateDay = state ? mapping.civilToday(Math.floor(Date.parse(state.server_now) / 1000)) : null;
+  if (state && state.status !== "unconfigured" && dayNum === todayNum &&
+      stateDay?.[0] === y && stateDay[1] === m && stateDay[2] === d) {
     const t = state.today;
     const f = state.forecast?.today.date === date ? state.forecast.today : null;
     return {
@@ -235,12 +241,14 @@ function peakOf(series: CurvePoint[]): { peak_w: number; peak_at: string } {
 
 export async function monthDetail(env: Env, ymParam: string | null): Promise<Month> {
   const [y, m] = parseYm(ymParam);
-  const [ty, tm, td] = todayIst();
+  const state = await getState(env);
+  const [ty, tm, td] = todayIst(env, state);
   if (y * 12 + m > ty * 12 + tm) throw new BadRequest("month is in the future");
 
-  const state = await getState(env);
   const isCurrent = y === ty && m === tm;
-  if (isCurrent && state && state.month.days.length) return state.month;
+  if (isCurrent && state && state.month.year === y && state.month.month === m && state.month.days.length) {
+    return state.month;
+  }
 
   const inst = installDate(state);
   const beforeInstall = (yy: number, mm: number, dd: number) =>

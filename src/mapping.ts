@@ -19,6 +19,7 @@ import {
   type Live,
   type Month,
   type MonthDay,
+  type State,
   type Year,
   type YearMonth,
 } from "./model";
@@ -316,6 +317,37 @@ export function monthFromReport(
   }
 
   return { month, year, days, total_wh: totalWh, best_day: best };
+}
+
+/** The active calendar and year use the same resolved yield as the daily view. */
+export function syncCurrentProduction(state: State): void {
+  const now = Date.parse(state.server_now);
+  if (!Number.isFinite(now) || state.status === "unconfigured") return;
+  const [year, month, day] = civilToday(Math.floor(now / 1000));
+  if (state.month.year !== year || state.month.month !== month) return;
+
+  const today = state.month.days.find((entry) => entry.day === day);
+  if (!today || today.not_installed) return;
+  if (today.produced_wh !== state.today.produced_wh) {
+    today.produced_wh = state.today.produced_wh;
+    let totalWh = 0;
+    let best: BestDay | null = null;
+    for (const entry of state.month.days) {
+      if (entry.produced_wh === null) continue;
+      totalWh += entry.produced_wh;
+      if (best === null || entry.produced_wh > best.produced_wh) {
+        best = { day: entry.day, produced_wh: entry.produced_wh };
+      }
+    }
+    state.month.total_wh = totalWh;
+    state.month.best_day = best;
+  }
+
+  if (state.year.year !== year) return;
+  const currentMonth = state.year.months.find((entry) => entry.month === month);
+  if (currentMonth && !currentMonth.not_installed) {
+    currentMonth.produced_wh = state.month.total_wh;
+  }
 }
 
 export function yearFromReport(

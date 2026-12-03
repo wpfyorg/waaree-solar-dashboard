@@ -139,6 +139,7 @@ export async function runPoll(env: Env, nowOverrideParam?: number | null): Promi
     }
     merged.forecast = await refreshForecast(env, merged, prevState?.forecast ?? null, prevState?.events ?? [], now);
     merged.events = logEvents(merged, prevState?.events ?? []);
+    mapping.syncCurrentProduction(merged);
     recomputeStaleness(merged);
     await putState(env, merged);
 
@@ -177,8 +178,12 @@ async function applyError(env: Env, e: unknown): Promise<void> {
 function mergeUpdate(prev: State | null, next: State, doHistory: boolean, doYesterday: boolean): State {
   if (!prev) return next;
   const merged: State = { ...next };
+  const previousTime = parseRfc3339(prev.server_now);
+  const nextTime = parseRfc3339(next.server_now);
+  const sameDay = previousTime !== null && nextTime !== null
+    && fmtDate(mapping.civilToday(previousTime)) === fmtDate(mapping.civilToday(nextTime));
   if (!doHistory) {
-    if (next.today.series.length === 0 && prev.today.series.length > 0) {
+    if (sameDay && next.today.series.length === 0 && prev.today.series.length > 0) {
       merged.today = prev.today;
       merged.today.vs_yesterday_wh = next.today.vs_yesterday_wh ?? prev.today.vs_yesterday_wh;
     }
@@ -189,7 +194,7 @@ function mergeUpdate(prev: State | null, next: State, doHistory: boolean, doYest
   }
   if (!doYesterday && next.yesterday.series.length === 0 && prev.yesterday.series.length > 0) {
     merged.yesterday = prev.yesterday;
-    merged.today.vs_yesterday_wh = merged.today.vs_yesterday_wh ?? prev.today.vs_yesterday_wh;
+    if (sameDay) merged.today.vs_yesterday_wh = merged.today.vs_yesterday_wh ?? prev.today.vs_yesterday_wh;
   }
   return merged;
 }
